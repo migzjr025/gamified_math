@@ -1,5 +1,14 @@
 import nodemailer from "nodemailer";
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 interface SendOTPOptions {
   to: string;
   code: string;
@@ -17,6 +26,9 @@ export async function sendOTPEmail({ to, code, type, recipientName }: SendOTPOpt
     ? "complete your registration on the Gamified Math Grading System"
     : "verify your identity for your first login";
 
+  const safeName = recipientName ? `<strong>${escapeHtml(recipientName)}</strong>` : "Teacher/Student";
+  const safeCode = escapeHtml(code);
+
   const htmlContent = `
     <div style="font-family: Arial, sans-serif; max-width: 580px; margin: 0 auto; background-color: #0f172a; color: #f8fafc; border-radius: 16px; padding: 32px; border: 1px solid #334155;">
       <div style="text-align: center; margin-bottom: 24px;">
@@ -26,7 +38,7 @@ export async function sendOTPEmail({ to, code, type, recipientName }: SendOTPOpt
       
       <div style="background-color: #1e1b4b; border: 1px solid #4338ca; border-radius: 12px; padding: 24px; text-align: center; margin-bottom: 24px;">
         <p style="color: #e2e8f0; font-size: 15px; margin-top: 0;">
-          Hello ${recipientName ? `<strong>${recipientName}</strong>` : "Teacher/Student"},
+          Hello ${safeName},
         </p>
         <p style="color: #cbd5e1; font-size: 14px; line-height: 1.5;">
           Please use the 6-digit security code below to ${actionText}.
@@ -34,7 +46,7 @@ export async function sendOTPEmail({ to, code, type, recipientName }: SendOTPOpt
         
         <div style="margin: 28px 0;">
           <span style="font-family: monospace; font-size: 36px; font-weight: 800; letter-spacing: 8px; color: #38bdf8; background: #0f172a; padding: 12px 24px; border-radius: 10px; border: 2px dashed #38bdf8; display: inline-block;">
-            ${code}
+            ${safeCode}
           </span>
         </div>
         
@@ -84,10 +96,19 @@ export async function sendOTPEmail({ to, code, type, recipientName }: SendOTPOpt
     }
   }
 
-  // Fallback / simulated delivery (logs OTP in server console for quick access)
-  console.log("====================================================");
-  console.log(`[MFA OTP DISPATCH] TO: ${to} | CODE: ${code} | TYPE: ${type}`);
-  console.log("====================================================");
+  // Fallback / simulated delivery (logs OTP in server console for dev only, never exposed in prod responses)
+  if (process.env.NODE_ENV !== "production") {
+    console.log("====================================================");
+    console.log(`[MFA OTP DISPATCH] TO: ${to} | CODE: ${code} | TYPE: ${type}`);
+    console.log("====================================================");
+  }
 
-  return { success: true, method: "simulation" as const, previewCode: code };
+  return {
+    success: true,
+    method: "simulation" as const,
+    previewCode:
+      process.env.NODE_ENV !== "production" && process.env.ALLOW_DEV_OTP_PREVIEW === "true"
+        ? code
+        : undefined,
+  };
 }

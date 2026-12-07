@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Plus, Trash2, Pencil, Search, BrainCircuit, Sparkles, BookOpen, Layers, Award, Filter, AlertTriangle } from "lucide-react";
 import SidebarNav from "@/components/SidebarNav";
+import ConfirmDialog from "@/components/ui/ConfirmDialog";
 
 interface Question {
   id: number;
@@ -96,7 +97,9 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
   const [edit, setEdit] = useState<Question | null>(null);
   const [form, setForm] = useState(defaultForm);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [actionMessage, setActionMessage] = useState<{ type: "error" | "success"; text: string } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Question | null>(null);
+  const [deletingSingle, setDeletingSingle] = useState(false);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkDeleteTarget, setBulkDeleteTarget] = useState<number[] | null>(null);
   const [bulkDeleting, setBulkDeleting] = useState(false);
@@ -239,9 +242,28 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
   }
 
   async function remove(id: number) {
-    await fetch("/api/questions", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
-    setSelectedIds((prev) => prev.filter((item) => item !== id));
-    load();
+    setDeletingSingle(true);
+    setActionMessage(null);
+    try {
+      const res = await fetch("/api/questions", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setActionMessage({ type: "error", text: data?.error || "Failed to delete question." });
+        return;
+      }
+      setDeleteTarget(null);
+      setSelectedIds((prev) => prev.filter((item) => item !== id));
+      setActionMessage({ type: "success", text: "Question deleted successfully." });
+      load();
+    } catch {
+      setActionMessage({ type: "error", text: "Network error while deleting question." });
+    } finally {
+      setDeletingSingle(false);
+    }
   }
 
   function toggleSelect(id: number) {
@@ -262,15 +284,24 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
 
   async function bulkRemove(ids: number[]) {
     setBulkDeleting(true);
+    setActionMessage(null);
     try {
-      await fetch("/api/questions", {
+      const res = await fetch("/api/questions", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids }),
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setActionMessage({ type: "error", text: data?.error || "Failed to delete selected questions." });
+        return;
+      }
       setSelectedIds((prev) => prev.filter((id) => !ids.includes(id)));
       setBulkDeleteTarget(null);
+      setActionMessage({ type: "success", text: `Deleted ${ids.length} question(s) successfully.` });
       await load();
+    } catch {
+      setActionMessage({ type: "error", text: "Network error while deleting selected questions." });
     } finally {
       setBulkDeleting(false);
     }
@@ -363,7 +394,7 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
       <SidebarNav userName={userName} role={role} />
       <main className="flex-1 lg:ml-72 min-h-screen">
         <div className="max-w-7xl mx-auto px-6 py-10">
-          
+
           {/* Header */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
             <div>
@@ -390,11 +421,10 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
             {/* Term 1 Card */}
             <div
               onClick={() => { setActiveTermTab("Term 1"); setActiveSummativeFilter("All"); }}
-              className={`p-4 rounded-2xl border transition cursor-pointer flex flex-col justify-between ${
-                activeTermTab === "Term 1"
+              className={`p-4 rounded-2xl border transition cursor-pointer flex flex-col justify-between ${activeTermTab === "Term 1"
                   ? "bg-sky-500/20 border-sky-400/50 shadow-lg shadow-sky-950/50"
                   : "bg-white/5 border-white/10 hover:bg-white/10"
-              }`}
+                }`}
             >
               <div>
                 <div className="flex items-center justify-between mb-2">
@@ -433,11 +463,10 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
             {/* Term 2 Card */}
             <div
               onClick={() => { setActiveTermTab("Term 2"); setActiveSummativeFilter("All"); }}
-              className={`p-4 rounded-2xl border transition cursor-pointer flex flex-col justify-between ${
-                activeTermTab === "Term 2"
+              className={`p-4 rounded-2xl border transition cursor-pointer flex flex-col justify-between ${activeTermTab === "Term 2"
                   ? "bg-emerald-500/20 border-emerald-400/50 shadow-lg shadow-emerald-950/50"
                   : "bg-white/5 border-white/10 hover:bg-white/10"
-              }`}
+                }`}
             >
               <div>
                 <div className="flex items-center justify-between mb-2">
@@ -476,11 +505,10 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
             {/* Term 3 Card */}
             <div
               onClick={() => { setActiveTermTab("Term 3"); setActiveSummativeFilter("All"); }}
-              className={`p-4 rounded-2xl border transition cursor-pointer flex flex-col justify-between ${
-                activeTermTab === "Term 3"
+              className={`p-4 rounded-2xl border transition cursor-pointer flex flex-col justify-between ${activeTermTab === "Term 3"
                   ? "bg-amber-500/20 border-amber-400/50 shadow-lg shadow-amber-950/50"
                   : "bg-white/5 border-white/10 hover:bg-white/10"
-              }`}
+                }`}
             >
               <div>
                 <div className="flex items-center justify-between mb-2">
@@ -519,11 +547,10 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
             {/* Remedial Card */}
             <div
               onClick={() => { setActiveTermTab("Remedial"); setActiveSummativeFilter("All"); }}
-              className={`p-4 rounded-2xl border transition cursor-pointer flex flex-col justify-between ${
-                activeTermTab === "Remedial"
+              className={`p-4 rounded-2xl border transition cursor-pointer flex flex-col justify-between ${activeTermTab === "Remedial"
                   ? "bg-fuchsia-500/25 border-fuchsia-400/50 shadow-lg shadow-fuchsia-950/50"
                   : "bg-white/5 border-white/10 hover:bg-white/10"
-              }`}
+                }`}
             >
               <div>
                 <div className="flex items-center justify-between mb-2">
@@ -555,11 +582,10 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   onClick={() => setActiveTermTab("All")}
-                  className={`px-4 py-2 rounded-xl text-sm font-bold transition flex items-center gap-2 cursor-pointer ${
-                    activeTermTab === "All"
+                  className={`px-4 py-2 rounded-xl text-sm font-bold transition flex items-center gap-2 cursor-pointer ${activeTermTab === "All"
                       ? "bg-white text-slate-950 shadow-md"
                       : "bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white"
-                  }`}
+                    }`}
                 >
                   <Layers size={14} /> All Terms
                   <span className="text-xs px-2 py-0.5 rounded-md bg-slate-800 text-slate-200 font-mono">
@@ -569,11 +595,10 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
 
                 <button
                   onClick={() => setActiveTermTab("Term 1")}
-                  className={`px-4 py-2 rounded-xl text-sm font-bold transition flex items-center gap-2 cursor-pointer ${
-                    activeTermTab === "Term 1"
+                  className={`px-4 py-2 rounded-xl text-sm font-bold transition flex items-center gap-2 cursor-pointer ${activeTermTab === "Term 1"
                       ? "bg-sky-500 text-slate-950 shadow-md font-extrabold"
                       : "bg-white/5 text-slate-300 hover:bg-sky-500/10 hover:text-sky-300"
-                  }`}
+                    }`}
                 >
                   🌱 Term 1
                   <span className="text-xs px-2 py-0.5 rounded-md bg-slate-800/80 text-sky-200 font-mono">
@@ -583,11 +608,10 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
 
                 <button
                   onClick={() => setActiveTermTab("Term 2")}
-                  className={`px-4 py-2 rounded-xl text-sm font-bold transition flex items-center gap-2 cursor-pointer ${
-                    activeTermTab === "Term 2"
+                  className={`px-4 py-2 rounded-xl text-sm font-bold transition flex items-center gap-2 cursor-pointer ${activeTermTab === "Term 2"
                       ? "bg-emerald-500 text-slate-950 shadow-md font-extrabold"
                       : "bg-white/5 text-slate-300 hover:bg-emerald-500/10 hover:text-emerald-300"
-                  }`}
+                    }`}
                 >
                   🌿 Term 2
                   <span className="text-xs px-2 py-0.5 rounded-md bg-slate-800/80 text-emerald-200 font-mono">
@@ -597,11 +621,10 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
 
                 <button
                   onClick={() => setActiveTermTab("Term 3")}
-                  className={`px-4 py-2 rounded-xl text-sm font-bold transition flex items-center gap-2 cursor-pointer ${
-                    activeTermTab === "Term 3"
+                  className={`px-4 py-2 rounded-xl text-sm font-bold transition flex items-center gap-2 cursor-pointer ${activeTermTab === "Term 3"
                       ? "bg-amber-500 text-slate-950 shadow-md font-extrabold"
                       : "bg-white/5 text-slate-300 hover:bg-amber-500/10 hover:text-amber-300"
-                  }`}
+                    }`}
                 >
                   🌻 Term 3
                   <span className="text-xs px-2 py-0.5 rounded-md bg-slate-800/80 text-amber-200 font-mono">
@@ -611,11 +634,10 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
 
                 <button
                   onClick={() => { setActiveTermTab("Remedial"); setActiveSummativeFilter("All"); }}
-                  className={`px-4 py-2 rounded-xl text-sm font-bold transition flex items-center gap-2 cursor-pointer ${
-                    activeTermTab === "Remedial"
+                  className={`px-4 py-2 rounded-xl text-sm font-bold transition flex items-center gap-2 cursor-pointer ${activeTermTab === "Remedial"
                       ? "bg-gradient-to-r from-fuchsia-500 to-violet-500 text-white shadow-md font-extrabold"
                       : "bg-white/5 text-slate-300 hover:bg-fuchsia-500/10 hover:text-fuchsia-200"
-                  }`}
+                    }`}
                 >
                   💧 Remedial
                   <span className="text-xs px-2 py-0.5 rounded-md bg-slate-800/80 text-fuchsia-200 font-mono">
@@ -648,11 +670,10 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     onClick={() => setActiveSummativeFilter("All")}
-                    className={`px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                      activeSummativeFilter === "All"
+                    className={`px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${activeSummativeFilter === "All"
                         ? "bg-violet-600 text-white"
                         : "bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white"
-                    }`}
+                      }`}
                   >
                     All Tests
                   </button>
@@ -660,11 +681,10 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
                     <button
                       key={s}
                       onClick={() => setActiveSummativeFilter(s)}
-                      className={`px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                        activeSummativeFilter === s
+                      className={`px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${activeSummativeFilter === s
                           ? "bg-violet-600 text-white"
                           : "bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white"
-                      }`}
+                        }`}
                     >
                       {s}
                     </button>
@@ -712,6 +732,28 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
                 className="px-5 py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-sm hover:bg-amber-400 disabled:opacity-50 transition shrink-0 cursor-pointer"
               >
                 {seedingUnits ? "Initializing Units..." : "Initialize Curriculum Units"}
+              </button>
+            </div>
+          )}
+
+          {/* Action Feedback Banner */}
+          {actionMessage && (
+            <div
+              role={actionMessage.type === "error" ? "alert" : "status"}
+              aria-live="polite"
+              className={`mb-4 flex items-center justify-between gap-2 rounded-xl border px-4 py-3 text-sm ${actionMessage.type === "error"
+                  ? "border-rose-500/30 bg-rose-500/10 text-rose-200"
+                  : "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+                }`}
+            >
+              <span>{actionMessage.text}</span>
+              <button
+                type="button"
+                onClick={() => setActionMessage(null)}
+                className="text-xs opacity-70 hover:opacity-100 px-2 py-0.5 rounded cursor-pointer"
+                aria-label="Dismiss message"
+              >
+                Dismiss
               </button>
             </div>
           )}
@@ -789,11 +831,10 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
                 return (
                   <div
                     key={item.id}
-                    className={`glass-card rounded-2xl p-5 transition-all duration-200 relative group border ${
-                      isSelected
+                    className={`glass-card rounded-2xl p-5 transition-all duration-200 relative group border ${isSelected
                         ? "border-violet-500 ring-2 ring-violet-500/40 bg-violet-950/20"
                         : "border-white/10 hover:border-violet-500/30"
-                    }`}
+                      }`}
                   >
                     <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
                       <div className="flex items-start gap-3.5 flex-1">
@@ -808,60 +849,60 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
                           />
                         </div>
                         <div className="flex-1">
-                        <div className="flex flex-wrap items-center gap-2 mb-3">
-                          {/* Quarter Badge */}
-                          <span className={`text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-md border flex items-center gap-1 ${qBadge.bg}`}>
-                            <span>{qBadge.icon}</span> {qBadge.label}
-                          </span>
-
-                          <span className="text-[10px] font-bold uppercase tracking-[0.12em] bg-violet-500/15 text-violet-200 px-2 py-1 rounded-md border border-violet-500/20">
-                            {item.gradeLevel}
-                          </span>
-
-                          <span className="text-[10px] font-bold uppercase tracking-[0.12em] bg-slate-800 text-slate-300 px-2 py-1 rounded-md border border-white/5">
-                            {item.unitTitle ?? "Unit"}
-                          </span>
-
-                          <span className="text-[10px] font-bold uppercase tracking-[0.12em] bg-amber-500/15 text-amber-200 px-2 py-1 rounded-md border border-amber-500/20">
-                            Level {item.difficulty}
-                          </span>
-
-                          {item.isActive && (
-                            <span className="text-[10px] font-bold uppercase tracking-[0.12em] bg-emerald-500/15 text-emerald-300 px-2 py-1 rounded-md border border-emerald-500/20">
-                              Active in Game
+                          <div className="flex flex-wrap items-center gap-2 mb-3">
+                            {/* Quarter Badge */}
+                            <span className={`text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-md border flex items-center gap-1 ${qBadge.bg}`}>
+                              <span>{qBadge.icon}</span> {qBadge.label}
                             </span>
+
+                            <span className="text-[10px] font-bold uppercase tracking-[0.12em] bg-violet-500/15 text-violet-200 px-2 py-1 rounded-md border border-violet-500/20">
+                              {item.gradeLevel}
+                            </span>
+
+                            <span className="text-[10px] font-bold uppercase tracking-[0.12em] bg-slate-800 text-slate-300 px-2 py-1 rounded-md border border-white/5">
+                              {item.unitTitle ?? "Unit"}
+                            </span>
+
+                            <span className="text-[10px] font-bold uppercase tracking-[0.12em] bg-amber-500/15 text-amber-200 px-2 py-1 rounded-md border border-amber-500/20">
+                              Level {item.difficulty}
+                            </span>
+
+                            {item.isActive && (
+                              <span className="text-[10px] font-bold uppercase tracking-[0.12em] bg-emerald-500/15 text-emerald-300 px-2 py-1 rounded-md border border-emerald-500/20">
+                                Active in Game
+                              </span>
+                            )}
+                          </div>
+
+                          <p className="text-base font-semibold text-white leading-relaxed mb-3">
+                            {item.prompt}
+                          </p>
+
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm text-slate-300">
+                            <div className={`p-2.5 rounded-xl border ${item.correctAnswer === "A" ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-200 font-semibold" : "bg-white/5 border-white/5"}`}>
+                              <span className="font-bold text-slate-400 mr-2">A.</span> {item.optionA}
+                            </div>
+                            <div className={`p-2.5 rounded-xl border ${item.correctAnswer === "B" ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-200 font-semibold" : "bg-white/5 border-white/5"}`}>
+                              <span className="font-bold text-slate-400 mr-2">B.</span> {item.optionB}
+                            </div>
+                            <div className={`p-2.5 rounded-xl border ${item.correctAnswer === "C" ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-200 font-semibold" : "bg-white/5 border-white/5"}`}>
+                              <span className="font-bold text-slate-400 mr-2">C.</span> {item.optionC}
+                            </div>
+                            <div className={`p-2.5 rounded-xl border ${item.correctAnswer === "D" ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-200 font-semibold" : "bg-white/5 border-white/5"}`}>
+                              <span className="font-bold text-slate-400 mr-2">D.</span> {item.optionD}
+                            </div>
+                          </div>
+
+                          {item.explanation && (
+                            <p className="mt-3 text-xs text-slate-400 bg-white/5 p-2.5 rounded-lg border border-white/5">
+                              <span className="font-semibold text-violet-300">💡 Explanation:</span> {item.explanation}
+                            </p>
                           )}
                         </div>
-
-                        <p className="text-base font-semibold text-white leading-relaxed mb-3">
-                          {item.prompt}
-                        </p>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm text-slate-300">
-                          <div className={`p-2.5 rounded-xl border ${item.correctAnswer === "A" ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-200 font-semibold" : "bg-white/5 border-white/5"}`}>
-                            <span className="font-bold text-slate-400 mr-2">A.</span> {item.optionA}
-                          </div>
-                          <div className={`p-2.5 rounded-xl border ${item.correctAnswer === "B" ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-200 font-semibold" : "bg-white/5 border-white/5"}`}>
-                            <span className="font-bold text-slate-400 mr-2">B.</span> {item.optionB}
-                          </div>
-                          <div className={`p-2.5 rounded-xl border ${item.correctAnswer === "C" ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-200 font-semibold" : "bg-white/5 border-white/5"}`}>
-                            <span className="font-bold text-slate-400 mr-2">C.</span> {item.optionC}
-                          </div>
-                          <div className={`p-2.5 rounded-xl border ${item.correctAnswer === "D" ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-200 font-semibold" : "bg-white/5 border-white/5"}`}>
-                            <span className="font-bold text-slate-400 mr-2">D.</span> {item.optionD}
-                          </div>
-                        </div>
-
-                        {item.explanation && (
-                          <p className="mt-3 text-xs text-slate-400 bg-white/5 p-2.5 rounded-lg border border-white/5">
-                            <span className="font-semibold text-violet-300">💡 Explanation:</span> {item.explanation}
-                          </p>
-                        )}
                       </div>
-                    </div>
 
                       {/* Action buttons */}
-                      <div className="flex gap-2 shrink-0 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
+                      <div className="flex gap-2 shrink-0 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity">
                         <button
                           onClick={() => handleOpenEdit(item)}
                           className="p-2.5 rounded-xl bg-white/10 hover:bg-violet-600 text-violet-200 hover:text-white transition cursor-pointer"
@@ -890,8 +931,18 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
             <div
               className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
               onClick={() => { setOpen(false); setEdit(null); setSaveError(null); }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setOpen(false);
+                  setEdit(null);
+                  setSaveError(null);
+                }
+              }}
             >
               <div
+                role="dialog"
+                aria-modal="true"
+                aria-label={edit ? "Edit Question" : "New Curriculum Question"}
                 className="bg-gradient-to-b from-slate-900 via-indigo-950 to-slate-900 border border-white/15 rounded-3xl p-6 md:p-8 w-full max-w-2xl shadow-2xl max-h-[90vh] overflow-y-auto"
                 onClick={(e) => e.stopPropagation()}
               >
@@ -916,7 +967,7 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
                 )}
 
                 <div className="space-y-4">
-                  
+
                   {/* Term & Summative Selectors */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     <div>
@@ -1127,11 +1178,10 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
                   <button
                     onClick={save}
                     disabled={Boolean(isQuarterOverLimit)}
-                    className={`flex-1 py-3.5 rounded-xl font-bold shadow-lg transition ${
-                      isQuarterOverLimit
+                    className={`flex-1 py-3.5 rounded-xl font-bold shadow-lg transition ${isQuarterOverLimit
                         ? "bg-slate-800 text-slate-500 border border-white/10 cursor-not-allowed opacity-60"
                         : "bg-gradient-to-r from-violet-600 via-indigo-600 to-violet-500 text-white shadow-violet-900/40 hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
-                    }`}
+                      }`}
                   >
                     {edit ? "Save Changes" : isQuarterOverLimit ? "Limit Reached (10/10)" : `Create for ${currentFormSlotLabel}`}
                   </button>
@@ -1141,92 +1191,40 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
           )}
 
           {/* DELETE CONFIRMATION MODAL */}
-          {deleteTarget && (
-            <div
-              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
-              onClick={() => setDeleteTarget(null)}
-            >
-              <div
-                className="bg-slate-900 border border-rose-500/30 rounded-3xl p-6 w-full max-w-md shadow-2xl"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400 mb-4">
-                  <AlertTriangle size={24} />
-                </div>
-                <h3 className="text-xl font-black text-white mb-2">Delete Question?</h3>
-                <p className="text-slate-300 text-sm mb-4 leading-relaxed">
-                  Are you sure you want to delete this question? This action cannot be undone.
-                </p>
-                <div className="p-3 bg-white/5 rounded-xl border border-white/10 text-xs text-violet-200 mb-6 line-clamp-3">
-                  &ldquo;{deleteTarget.prompt}&rdquo;
-                </div>
-                <div className="flex gap-3">
-                  <button
-                    onClick={() => setDeleteTarget(null)}
-                    className="flex-1 py-2.5 rounded-xl border border-white/10 text-sm font-semibold text-slate-300 hover:bg-white/5 transition cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={() => {
-                      const id = deleteTarget.id;
-                      setDeleteTarget(null);
-                      remove(id);
-                    }}
-                    className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm shadow-lg transition cursor-pointer"
-                  >
-                    Delete Question
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
+          <ConfirmDialog
+            open={Boolean(deleteTarget)}
+            title="Delete Question?"
+            description={
+              <>
+                <p className="mb-4">Are you sure you want to delete this question? This action cannot be undone.</p>
+                {deleteTarget && (
+                  <div className="p-3 bg-white/5 rounded-xl border border-white/10 text-xs text-violet-200 line-clamp-3">
+                    &ldquo;{deleteTarget.prompt}&rdquo;
+                  </div>
+                )}
+              </>
+            }
+            confirmLabel="Delete Question"
+            busy={deletingSingle}
+            onClose={() => setDeleteTarget(null)}
+            onConfirm={() => deleteTarget && remove(deleteTarget.id)}
+          />
 
           {/* BULK DELETE CONFIRMATION MODAL */}
-          {bulkDeleteTarget && (
-            <div
-              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
-              onClick={() => !bulkDeleting && setBulkDeleteTarget(null)}
-            >
-              <div
-                className="bg-slate-900 border border-rose-500/30 rounded-3xl p-6 w-full max-w-md shadow-2xl"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400 mb-4">
-                  <AlertTriangle size={24} />
-                </div>
-                <h3 className="text-xl font-black text-white mb-2">
-                  Delete {bulkDeleteTarget.length} Questions?
-                </h3>
-                <p className="text-slate-300 text-sm mb-6 leading-relaxed">
-                  Are you sure you want to delete these <strong className="text-white">{bulkDeleteTarget.length} questions</strong>? They will be permanently removed from the question bank. This action cannot be undone.
-                </p>
-                <div className="flex gap-3">
-                  <button
-                    onClick={() => setBulkDeleteTarget(null)}
-                    disabled={bulkDeleting}
-                    className="flex-1 py-2.5 rounded-xl border border-white/10 text-sm font-semibold text-slate-300 hover:bg-white/5 transition cursor-pointer disabled:opacity-50"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={() => bulkRemove(bulkDeleteTarget)}
-                    disabled={bulkDeleting}
-                    className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm shadow-lg transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
-                  >
-                    {bulkDeleting ? (
-                      <span>Deleting...</span>
-                    ) : (
-                      <>
-                        <Trash2 size={15} />
-                        <span>Delete {bulkDeleteTarget.length} Questions</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
+          <ConfirmDialog
+            open={Boolean(bulkDeleteTarget)}
+            title={`Delete ${bulkDeleteTarget?.length || 0} Questions?`}
+            description={
+              <>
+                Are you sure you want to delete these{" "}
+                <strong className="text-white">{bulkDeleteTarget?.length || 0} questions</strong>? They will be permanently removed from the question bank. This action cannot be undone.
+              </>
+            }
+            confirmLabel={`Delete ${bulkDeleteTarget?.length || 0} Questions`}
+            busy={bulkDeleting}
+            onClose={() => setBulkDeleteTarget(null)}
+            onConfirm={() => bulkDeleteTarget && bulkRemove(bulkDeleteTarget)}
+          />
         </div>
       </main>
     </div>

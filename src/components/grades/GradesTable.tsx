@@ -84,7 +84,7 @@ export default function GradesTable({
           <thead>
             <tr className="text-left text-xs font-bold text-slate-400 uppercase tracking-wider border-b border-white/10 bg-white/[0.03]">
               {onToggleSelectAll && (
-                <th className="py-4 px-4 w-12 text-center">
+                <th scope="col" className="py-4 px-4 w-12 text-center">
                   <input
                     type="checkbox"
                     checked={
@@ -97,11 +97,11 @@ export default function GradesTable({
                   />
                 </th>
               )}
-              <th className="py-4 px-6">Student</th>
-              <th className="py-4 px-6">Curriculum Progress</th>
-              <th className="py-4 px-6">Average Score</th>
-              <th className="py-4 px-6">Date Recorded</th>
-              <th className="py-4 px-6 text-right">Actions</th>
+              <th scope="col" className="py-4 px-6">Student</th>
+              <th scope="col" className="py-4 px-6">Curriculum Progress</th>
+              <th scope="col" className="py-4 px-6">Average Score</th>
+              <th scope="col" className="py-4 px-6">Date Recorded</th>
+              <th scope="col" className="py-4 px-6 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-white/5">
@@ -118,12 +118,19 @@ export default function GradesTable({
               return (
                 <tr
                   key={sg.studentNumber}
+                  tabIndex={0}
                   onClick={() => onSelectStudent(sg.studentId)}
-                  className={`transition-all cursor-pointer group ${
-                    isSelected
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onSelectStudent(sg.studentId);
+                    }
+                  }}
+                  aria-label={`View report card for ${sg.studentName}`}
+                  className={`transition-all cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet-400/70 ${isSelected
                       ? "bg-violet-950/25 hover:bg-violet-950/40"
                       : "hover:bg-white/[0.04]"
-                  }`}
+                    }`}
                 >
                   {onToggleSelectStudent && (
                     <td
@@ -181,11 +188,10 @@ export default function GradesTable({
                       </div>
                       <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
                         <div
-                          className={`h-full rounded-full transition-all duration-500 ${
-                            sg.completionPercent === 100
+                          className={`h-full rounded-full transition-all duration-500 ${sg.completionPercent === 100
                               ? "bg-gradient-to-r from-emerald-500 to-teal-400"
                               : "bg-gradient-to-r from-amber-500 to-violet-400"
-                          }`}
+                            }`}
                           style={{ width: `${sg.completionPercent}%` }}
                         />
                       </div>

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq, asc } from "drizzle-orm";
 import { db } from "@/db";
 import { units } from "@/db/schema";
+import { requireApiAuth } from "@/lib/auth";
 
 const DEFAULT_UNITS = [
   { code: "M2-T1-S1", title: "Term 1 - 1st Summative Unit", gradeLevel: "Grade 2", quarter: "Term 1 - 1st Summative", description: "Whole numbers up to 1,000, place value, and reading/writing numerals.", difficulty: 1, orderIndex: 1 },
@@ -44,18 +45,26 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  try {
-    const body = await req.json();
+  const { error } = await requireApiAuth(req, { allowedRoles: ["teacher", "admin"] });
+  if (error) return error;
 
-    const title = (body.title || "").trim();
+  let body: any;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON request body." }, { status: 400 });
+  }
+
+  try {
+    const title = String(body.title || "").trim();
     if (!title) {
       return NextResponse.json({ error: "Unit title is required." }, { status: 400 });
     }
 
-    let code = (body.code || "").trim();
+    let code = String(body.code || "").trim();
     if (!code) {
-      const gradePrefix = (body.gradeLevel || "Grade 2").includes("1") ? "M1" : "M2";
-      const qPrefix = (body.quarter || "Quarter 1").replace("Quarter ", "Q").replace("Summative", "SUM");
+      const gradePrefix = String(body.gradeLevel || "Grade 2").includes("1") ? "M1" : "M2";
+      const qPrefix = String(body.quarter || "Quarter 1").replace("Quarter ", "Q").replace("Summative", "SUM");
       code = `${gradePrefix}-${qPrefix}-U${Math.floor(10 + Math.random() * 90)}`;
     }
 
@@ -66,37 +75,46 @@ export async function POST(req: NextRequest) {
     }
 
     const payload = {
-      code,
-      title,
-      gradeLevel: body.gradeLevel || "Grade 2",
-      quarter: body.quarter || "Quarter 1",
-      description: (body.description || "").trim() || `${title} module for ${body.gradeLevel || "Grade 2"}.`,
+      code: code.slice(0, 50),
+      title: title.slice(0, 255),
+      gradeLevel: String(body.gradeLevel || "Grade 2").slice(0, 50),
+      quarter: String(body.quarter || "Quarter 1").slice(0, 50),
+      description: String(body.description || "").trim() || `${title} module for ${body.gradeLevel || "Grade 2"}.`,
       difficulty: Math.min(5, Math.max(1, Number(body.difficulty) || 1)),
       orderIndex: Math.max(1, Number(body.orderIndex) || 1),
     };
 
     const result = await db.insert(units).values(payload).returning();
     return NextResponse.json(result[0]);
-  } catch (error: any) {
-    console.error("Units create error", error);
-    return NextResponse.json({ error: error?.message || "Failed to create unit" }, { status: 500 });
+  } catch (err) {
+    console.error("Units create error", err);
+    return NextResponse.json({ error: "Failed to create unit" }, { status: 500 });
   }
 }
 
 export async function PUT(req: NextRequest) {
+  const { error } = await requireApiAuth(req, { allowedRoles: ["teacher", "admin"] });
+  if (error) return error;
+
+  let body: any;
   try {
-    const body = await req.json();
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON request body." }, { status: 400 });
+  }
+
+  try {
     const id = Number(body.id);
-    if (!id) {
+    if (!id || !Number.isInteger(id) || id <= 0) {
       return NextResponse.json({ error: "Unit ID is required." }, { status: 400 });
     }
 
-    const title = (body.title || "").trim();
+    const title = String(body.title || "").trim();
     if (!title) {
       return NextResponse.json({ error: "Unit title is required." }, { status: 400 });
     }
 
-    let code = (body.code || "").trim();
+    let code = String(body.code || "").trim();
     if (!code) {
       code = `U-${id}`;
     }
@@ -108,11 +126,11 @@ export async function PUT(req: NextRequest) {
     }
 
     const payload = {
-      code,
-      title,
-      gradeLevel: body.gradeLevel || "Grade 2",
-      quarter: body.quarter || "Quarter 1",
-      description: (body.description || "").trim() || `${title} module.`,
+      code: code.slice(0, 50),
+      title: title.slice(0, 255),
+      gradeLevel: String(body.gradeLevel || "Grade 2").slice(0, 50),
+      quarter: String(body.quarter || "Quarter 1").slice(0, 50),
+      description: String(body.description || "").trim() || `${title} module.`,
       difficulty: Math.min(5, Math.max(1, Number(body.difficulty) || 1)),
       orderIndex: Math.max(1, Number(body.orderIndex) || 1),
       updatedAt: new Date(),
@@ -120,24 +138,33 @@ export async function PUT(req: NextRequest) {
 
     const result = await db.update(units).set(payload).where(eq(units.id, id)).returning();
     return NextResponse.json(result[0]);
-  } catch (error: any) {
-    console.error("Units update error", error);
-    return NextResponse.json({ error: error?.message || "Failed to update unit" }, { status: 500 });
+  } catch (err) {
+    console.error("Units update error", err);
+    return NextResponse.json({ error: "Failed to update unit" }, { status: 500 });
   }
 }
 
 export async function DELETE(req: NextRequest) {
+  const { error } = await requireApiAuth(req, { allowedRoles: ["teacher", "admin"] });
+  if (error) return error;
+
+  let body: any;
   try {
-    const body = await req.json();
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON request body." }, { status: 400 });
+  }
+
+  try {
     const id = Number(body.id);
-    if (!id) {
+    if (!id || !Number.isInteger(id) || id <= 0) {
       return NextResponse.json({ error: "Invalid unit ID." }, { status: 400 });
     }
     await db.delete(units).where(eq(units.id, id));
     return NextResponse.json({ success: true });
-  } catch (error: any) {
-    console.error("Units delete error", error);
-    return NextResponse.json({ error: error?.message || "Failed to delete unit" }, { status: 500 });
+  } catch (err) {
+    console.error("Units delete error", err);
+    return NextResponse.json({ error: "Failed to delete unit" }, { status: 500 });
   }
 }
 

@@ -2,11 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq, and, or, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { assessments, units } from "@/db/schema";
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, requireApiAuth } from "@/lib/auth";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
-    const sessionUser = await getSessionUser();
+    const sessionUser = await getSessionUser(req);
     const userId = sessionUser?.id || 1;
     const isAdmin = sessionUser?.role === "admin";
 
@@ -78,6 +78,9 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const { user: sessionUser, error } = await requireApiAuth(req, { allowedRoles: ["teacher", "admin"] });
+  if (error) return error;
+
   let body: any;
   try {
     body = await req.json();
@@ -86,8 +89,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const sessionUser = await getSessionUser();
-    const userId = sessionUser?.id || 1;
+    const userId = sessionUser.id;
     const title = String(body.title || "").trim();
     if (!title) {
       return NextResponse.json({ error: "Assessment title is required." }, { status: 400 });
@@ -98,13 +100,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "A valid Curriculum Unit is required." }, { status: 400 });
     }
 
-    const totalPoints = Number(body.totalPoints) > 0 ? Number(body.totalPoints) : 100;
+    const totalPoints = Number(body.totalPoints) > 0 ? Math.min(1000, Number(body.totalPoints)) : 100;
+    const dueDate = body.dueDate ? new Date(body.dueDate) : null;
     const payload = {
-      ...body,
-      title,
+      title: title.slice(0, 255),
       unitId,
       totalPoints,
-      type: body.type || "quiz",
+      type: String(body.type || "quiz").slice(0, 50),
+      dueDate: dueDate && !isNaN(dueDate.getTime()) ? dueDate : null,
       userId,
     };
 
@@ -115,13 +118,16 @@ export async function POST(req: NextRequest) {
       console.warn("Assessments DB offline on create, returning simulated record");
       return NextResponse.json({ id: Date.now(), ...payload, createdAt: new Date().toISOString() });
     }
-  } catch (error) {
-    console.error("Assessments create error", error);
+  } catch (err) {
+    console.error("Assessments create error", err);
     return NextResponse.json({ error: "Failed to create assessment" }, { status: 500 });
   }
 }
 
 export async function PUT(req: NextRequest) {
+  const { user: sessionUser, error } = await requireApiAuth(req, { allowedRoles: ["teacher", "admin"] });
+  if (error) return error;
+
   let body: any;
   try {
     body = await req.json();
@@ -130,34 +136,59 @@ export async function PUT(req: NextRequest) {
   }
 
   try {
-    const sessionUser = await getSessionUser();
-    const userId = sessionUser?.id || 1;
-    const isAdmin = sessionUser?.role === "admin";
+    const userId = sessionUser.id;
+    const isAdmin = sessionUser.role === "admin" || Boolean(sessionUser.isGameClient);
     const id = Number(body.id);
 
     if (!id || isNaN(id) || id <= 0) {
       return NextResponse.json({ error: "A valid Assessment ID is required." }, { status: 400 });
     }
 
-    const { id: _id, ...rest } = body;
+    const updates: Record<string, any> = { updatedAt: new Date() };
+    if (body.title !== undefined) {
+      const cleanTitle = String(body.title).trim();
+      if (!cleanTitle) {
+        return NextResponse.json({ error: "Assessment title cannot be empty." }, { status: 400 });
+      }
+      updates.title = cleanTitle.slice(0, 255);
+    }
+    if (body.unitId !== undefined) {
+      const uid = Number(body.unitId);
+      if (!uid || isNaN(uid) || uid <= 0) {
+        return NextResponse.json({ error: "A valid Curriculum Unit is required." }, { status: 400 });
+      }
+      updates.unitId = uid;
+    }
+    if (body.type !== undefined) updates.type = String(body.type).slice(0, 50);
+    if (body.totalPoints !== undefined && Number(body.totalPoints) > 0) {
+      updates.totalPoints = Math.min(1000, Number(body.totalPoints));
+    }
+    if (body.dueDate !== undefined) {
+      const d = body.dueDate ? new Date(body.dueDate) : null;
+      updates.dueDate = d && !isNaN(d.getTime()) ? d : null;
+    }
+
     const whereClause = isAdmin
       ? eq(assessments.id, id)
       : and(eq(assessments.id, id), eq(assessments.userId, userId));
 
     try {
-      const result = await db.update(assessments).set(rest).where(whereClause).returning();
-      return NextResponse.json(result[0] || { id, ...rest });
+      const result = await db.update(assessments).set(updates).where(whereClause).returning();
+      return NextResponse.json(result[0] || { id, ...updates });
     } catch {
       console.warn("Assessments DB offline on update, returning simulated update");
-      return NextResponse.json({ id, ...rest });
+      return NextResponse.json({ id, ...updates });
     }
-  } catch (error) {
-    console.error("Assessments update error", error);
+  } catch (err) {
+    console.error("Assessments update error", err);
     return NextResponse.json({ error: "Failed to update assessment" }, { status: 500 });
   }
 }
 
 export async function DELETE(req: NextRequest) {
+  const { user: sessionUser, error } = await requireApiAuth(req, { allowedRoles: ["teacher", "admin"] });
+  if (error) return error;
+
   let body: any;
   try {
     body = await req.json();
@@ -166,9 +197,8 @@ export async function DELETE(req: NextRequest) {
   }
 
   try {
-    const sessionUser = await getSessionUser();
-    const userId = sessionUser?.id || 1;
-    const isAdmin = sessionUser?.role === "admin";
+    const userId = sessionUser.id;
+    const isAdmin = sessionUser.role === "admin" || Boolean(sessionUser.isGameClient);
     const id = Number(body.id);
 
     if (!id || isNaN(id) || id <= 0) {
@@ -185,8 +215,8 @@ export async function DELETE(req: NextRequest) {
       console.warn("Assessments DB offline on delete, returning simulated success");
     }
     return NextResponse.json({ success: true });
-  } catch (error) {
-    console.error("Assessments delete error", error);
+  } catch (err) {
+    console.error("Assessments delete error", err);
     return NextResponse.json({ error: "Failed to delete assessment" }, { status: 500 });
   }
 }

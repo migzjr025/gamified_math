@@ -245,6 +245,8 @@ export default function LoginPage() {
                   <input
                     id="otp"
                     type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
                     maxLength={6}
                     autoFocus
                     value={otpCode}
@@ -254,8 +256,8 @@ export default function LoginPage() {
                   />
                 </div>
 
-                {error && <p className="text-rose-300 text-sm font-medium text-center">{error}</p>}
-                {success && <p className="text-emerald-300 text-sm font-medium text-center">{success}</p>}
+                {error && <p role="alert" className="text-rose-300 text-sm font-medium text-center">{error}</p>}
+                {success && <p role="status" aria-live="polite" className="text-emerald-300 text-sm font-medium text-center">{success}</p>}
 
                 <button
                   type="submit"
@@ -313,6 +315,7 @@ export default function LoginPage() {
                     <input
                       id="name"
                       type="text"
+                      autoComplete="name"
                       value={name}
                       onChange={e => setName(e.target.value)}
                       className="w-full px-4 py-3 rounded-xl bg-white/5 border border-white/10 text-sm focus:outline-none focus:ring-2 focus:ring-violet-400/40 placeholder:text-slate-500 text-white"
@@ -327,6 +330,7 @@ export default function LoginPage() {
                   <input
                     id="email"
                     type="email"
+                    autoComplete="email"
                     value={email}
                     onChange={e => setEmail(e.target.value)}
                     className="w-full px-4 py-3 rounded-xl bg-white/5 border border-white/10 text-sm focus:outline-none focus:ring-2 focus:ring-violet-400/40 placeholder:text-slate-500 text-white"
@@ -341,6 +345,8 @@ export default function LoginPage() {
                     <input
                       id="password"
                       type={showPassword ? "text" : "password"}
+                      autoComplete={mode === "login" ? "current-password" : "new-password"}
+                      minLength={mode === "signup" ? 8 : undefined}
                       value={password}
                       onChange={e => setPassword(e.target.value)}
                       className="w-full px-4 py-3 pr-12 rounded-xl bg-white/5 border border-white/10 text-sm focus:outline-none focus:ring-2 focus:ring-violet-400/40 placeholder:text-slate-500 text-white"
@@ -390,8 +396,8 @@ export default function LoginPage() {
                   </div>
                 )}
 
-                {error && <p className="text-rose-300 text-sm font-medium">{error}</p>}
-                {success && <p className="text-emerald-300 text-sm font-medium">{success}</p>}
+                {error && <p role="alert" className="text-rose-300 text-sm font-medium">{error}</p>}
+                {success && <p role="status" aria-live="polite" className="text-emerald-300 text-sm font-medium">{success}</p>}
 
                 <button
                   type="submit"

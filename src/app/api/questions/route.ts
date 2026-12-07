@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { gameQuestions, units } from "@/db/schema";
+import { requireApiAuth } from "@/lib/auth";
+
+const VALID_ANSWERS = new Set(["A", "B", "C", "D"]);
 
 function normalizePeriod(quarter?: string | null): string {
   const q = String(quarter || "").trim();
@@ -125,6 +128,9 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const { error } = await requireApiAuth(req, { allowedRoles: ["teacher", "admin"] });
+  if (error) return error;
+
   let body: any;
   try {
     body = await req.json();
@@ -134,12 +140,28 @@ export async function POST(req: NextRequest) {
 
   try {
     let unitId = Number(body.unitId);
-    const difficulty = Number(body.difficulty) || 1;
+    const difficulty = Math.min(5, Math.max(1, Number(body.difficulty) || 1));
     const quarter = normalizePeriod(body.quarter);
     const prompt = String(body.prompt || "").trim();
+    const gradeLevel = String(body.gradeLevel || "Grade 2").trim().slice(0, 50);
+    const optionA = String(body.optionA || "").trim().slice(0, 255);
+    const optionB = String(body.optionB || "").trim().slice(0, 255);
+    const optionC = String(body.optionC || "").trim().slice(0, 255);
+    const optionD = String(body.optionD || "").trim().slice(0, 255);
+    const correctAnswer = String(body.correctAnswer || "A").trim().toUpperCase();
+    const explanation = body.explanation !== undefined && body.explanation !== null
+      ? String(body.explanation).trim().slice(0, 2000)
+      : null;
+    const isActive = body.isActive !== undefined ? Boolean(body.isActive) : true;
 
     if (!prompt) {
       return NextResponse.json({ error: "Question prompt is required." }, { status: 400 });
+    }
+    if (!optionA || !optionB || !optionC || !optionD) {
+      return NextResponse.json({ error: "All four answer options (A-D) are required." }, { status: 400 });
+    }
+    if (!VALID_ANSWERS.has(correctAnswer)) {
+      return NextResponse.json({ error: "Correct answer must be A, B, C, or D." }, { status: 400 });
     }
 
     // Zero-Setup Curriculum Unit Resolution
@@ -164,7 +186,7 @@ export async function POST(req: NextRequest) {
           const newUnit = await db.insert(units).values({
             code,
             title: `${quarter} Unit`,
-            gradeLevel: body.gradeLevel || "Grade 2",
+            gradeLevel: gradeLevel || "Grade 2",
             quarter,
             description: `Curriculum module for ${quarter}`,
             difficulty,
@@ -203,33 +225,41 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    const insertPayload = {
+      unitId,
+      gradeLevel,
+      quarter,
+      difficulty,
+      prompt,
+      optionA,
+      optionB,
+      optionC,
+      optionD,
+      correctAnswer,
+      explanation,
+      isActive,
+    };
+
     try {
-      const result = await db.insert(gameQuestions).values({
-        ...body,
-        prompt,
-        unitId,
-        difficulty,
-        quarter,
-      }).returning();
+      const result = await db.insert(gameQuestions).values(insertPayload).returning();
       return NextResponse.json(result[0]);
-    } catch (dbErr) {
+    } catch {
       console.warn("Questions DB offline on create, returning simulated question");
       return NextResponse.json({
         id: Date.now(),
-        ...body,
-        prompt,
-        unitId,
-        difficulty,
-        quarter,
+        ...insertPayload,
       });
     }
-  } catch (error) {
-    console.error("Game question create error", error);
+  } catch (err) {
+    console.error("Game question create error", err);
     return NextResponse.json({ error: "Failed to create game question." }, { status: 500 });
   }
 }
 
 export async function PUT(req: NextRequest) {
+  const { error } = await requireApiAuth(req, { allowedRoles: ["teacher", "admin"] });
+  if (error) return error;
+
   let body: any;
   try {
     body = await req.json();
@@ -243,17 +273,42 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: "A valid Question ID is required." }, { status: 400 });
     }
 
-    const { id: _id, ...rest } = body;
-    if (rest.quarter) {
-      rest.quarter = normalizePeriod(rest.quarter);
+    const updates: Record<string, any> = { updatedAt: new Date() };
+    if (body.unitId !== undefined && Number(body.unitId) > 0) updates.unitId = Number(body.unitId);
+    if (body.gradeLevel !== undefined) updates.gradeLevel = String(body.gradeLevel).trim().slice(0, 50);
+    if (body.difficulty !== undefined) updates.difficulty = Math.min(5, Math.max(1, Number(body.difficulty) || 1));
+    if (body.prompt !== undefined) {
+      const cleanPrompt = String(body.prompt).trim();
+      if (!cleanPrompt) return NextResponse.json({ error: "Question prompt cannot be empty." }, { status: 400 });
+      updates.prompt = cleanPrompt;
+    }
+    if (body.optionA !== undefined) updates.optionA = String(body.optionA).trim().slice(0, 255);
+    if (body.optionB !== undefined) updates.optionB = String(body.optionB).trim().slice(0, 255);
+    if (body.optionC !== undefined) updates.optionC = String(body.optionC).trim().slice(0, 255);
+    if (body.optionD !== undefined) updates.optionD = String(body.optionD).trim().slice(0, 255);
+    if (body.correctAnswer !== undefined) {
+      const ans = String(body.correctAnswer).trim().toUpperCase();
+      if (!VALID_ANSWERS.has(ans)) {
+        return NextResponse.json({ error: "Correct answer must be A, B, C, or D." }, { status: 400 });
+      }
+      updates.correctAnswer = ans;
+    }
+    if (body.explanation !== undefined) {
+      updates.explanation = body.explanation !== null ? String(body.explanation).trim().slice(0, 2000) : null;
+    }
+    if (body.isActive !== undefined) updates.isActive = Boolean(body.isActive);
+
+    if (body.quarter) {
+      const normalizedQuarter = normalizePeriod(body.quarter);
+      updates.quarter = normalizedQuarter;
       try {
         const allQs = await db.select().from(gameQuestions);
-        const existingTargetQs = allQs.filter(q => normalizePeriod(q.quarter) === rest.quarter && q.id !== id);
+        const existingTargetQs = allQs.filter(q => normalizePeriod(q.quarter) === normalizedQuarter && q.id !== id);
 
         if (existingTargetQs.length >= 10) {
           return NextResponse.json(
             {
-              error: `Question limit reached! ${rest.quarter} already contains 10 questions. You cannot exceed 10 questions per Summative slot.`,
+              error: `Question limit reached! ${normalizedQuarter} already contains 10 questions. You cannot exceed 10 questions per Summative slot.`,
             },
             { status: 400 }
           );
@@ -263,19 +318,22 @@ export async function PUT(req: NextRequest) {
       }
     }
     try {
-      const result = await db.update(gameQuestions).set(rest).where(eq(gameQuestions.id, id)).returning();
-      return NextResponse.json(result[0] || { id, ...rest });
+      const result = await db.update(gameQuestions).set(updates).where(eq(gameQuestions.id, id)).returning();
+      return NextResponse.json(result[0] || { id, ...updates });
     } catch {
       console.warn("Questions DB offline on update, returning simulated update");
-      return NextResponse.json({ id, ...rest });
+      return NextResponse.json({ id, ...updates });
     }
-  } catch (error) {
-    console.error("Game question update error", error);
+  } catch (err) {
+    console.error("Game question update error", err);
     return NextResponse.json({ error: "Failed to update game question" }, { status: 500 });
   }
 }
 
 export async function DELETE(req: NextRequest) {
+  const { error } = await requireApiAuth(req, { allowedRoles: ["teacher", "admin"] });
+  if (error) return error;
+
   let body: any;
   try {
     body = await req.json();

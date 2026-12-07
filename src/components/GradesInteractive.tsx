@@ -24,6 +24,7 @@ import GradeFormModal from "./grades/GradeFormModal";
 import DeleteConfirmDialog from "./grades/DeleteConfirmDialog";
 import ToastContainer from "./grades/ToastContainer";
 import GradesTable from "./grades/GradesTable";
+import ConfirmDialog from "./ui/ConfirmDialog";
 
 export default function GradesClient({ userName, role }: { userName: string; role?: string }) {
   const [items, setItems] = useState<GradeRow[]>([]);
@@ -84,14 +85,14 @@ export default function GradesClient({ userName, role }: { userName: string; rol
 
       const parsedStudents: StudentMeta[] = Array.isArray(dataS)
         ? dataS.map((s: any) => ({
-            id: s.id,
-            studentId: normalizeStudentNumber(s.studentId, s.id),
-            fullName: s.fullName,
-            gradeLevel: s.gradeLevel,
-            section: s.section,
-            gender: s.gender,
-            avatarColor: s.avatarColor,
-          }))
+          id: s.id,
+          studentId: normalizeStudentNumber(s.studentId, s.id),
+          fullName: s.fullName,
+          gradeLevel: s.gradeLevel,
+          section: s.section,
+          gender: s.gender,
+          avatarColor: s.avatarColor,
+        }))
         : [];
       const parsedAssessments = Array.isArray(dataA) ? dataA.map((a: any) => ({ id: a.id, title: a.title })) : [];
 
@@ -182,8 +183,8 @@ export default function GradesClient({ userName, role }: { userName: string; rol
         officialTermGrades.length > 0
           ? Math.round(officialTermGrades.reduce((sum, g) => sum + Number(g.score || 0), 0) / officialTermGrades.length)
           : sortedGrades.length > 0
-          ? Math.round(sortedGrades.reduce((sum, g) => sum + Number(g.score || 0), 0) / sortedGrades.length)
-          : 0;
+            ? Math.round(sortedGrades.reduce((sum, g) => sum + Number(g.score || 0), 0) / sortedGrades.length)
+            : 0;
 
       // Count distinct completed Terms (Term 1, Term 2, Term 3)
       const completedTerms = new Set<string>();
@@ -366,15 +367,15 @@ export default function GradesClient({ userName, role }: { userName: string; rol
     try {
       const res = edit
         ? await fetch("/api/grades", {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ id: edit.id, ...form }),
-          })
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: edit.id, ...form }),
+        })
         : await fetch("/api/grades", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(form),
-          });
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(form),
+        });
 
       const data = await res.json();
       if (!res.ok) {
@@ -716,50 +717,20 @@ export default function GradesClient({ userName, role }: { userName: string; rol
           />
 
           {/* BULK DELETE CONFIRMATION MODAL FOR STUDENT GRADES */}
-          {bulkDeleteTargetStudentIds && (
-            <div
-              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
-              onClick={() => !bulkDeletingGrades && setBulkDeleteTargetStudentIds(null)}
-            >
-              <div
-                className="bg-slate-900 border border-rose-500/30 rounded-3xl p-6 w-full max-w-md shadow-2xl"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400 mb-4">
-                  <AlertTriangle size={24} />
-                </div>
-                <h3 className="text-xl font-black text-white mb-2">
-                  Delete Grades for {bulkDeleteTargetStudentIds.length} Students?
-                </h3>
-                <p className="text-slate-300 text-sm mb-6 leading-relaxed">
-                  Are you sure you want to delete all recorded grades and quiz evaluation results for the <strong className="text-white">{bulkDeleteTargetStudentIds.length} selected students</strong>? This action cannot be undone.
-                </p>
-                <div className="flex gap-3">
-                  <button
-                    onClick={() => setBulkDeleteTargetStudentIds(null)}
-                    disabled={bulkDeletingGrades}
-                    className="flex-1 py-2.5 rounded-xl border border-white/10 text-sm font-semibold text-slate-300 hover:bg-white/5 transition cursor-pointer disabled:opacity-50"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={() => executeBulkDeleteStudentGrades(bulkDeleteTargetStudentIds)}
-                    disabled={bulkDeletingGrades}
-                    className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm shadow-lg transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
-                  >
-                    {bulkDeletingGrades ? (
-                      <span>Deleting...</span>
-                    ) : (
-                      <>
-                        <Trash2 size={15} />
-                        <span>Delete Grades ({bulkDeleteTargetStudentIds.length})</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
+          <ConfirmDialog
+            open={Boolean(bulkDeleteTargetStudentIds)}
+            title={`Delete Grades for ${bulkDeleteTargetStudentIds?.length || 0} Students?`}
+            description={
+              <>
+                Are you sure you want to delete all recorded grades and quiz evaluation results for the{" "}
+                <strong className="text-white">{bulkDeleteTargetStudentIds?.length || 0} selected students</strong>? This action cannot be undone.
+              </>
+            }
+            confirmLabel={`Delete Grades (${bulkDeleteTargetStudentIds?.length || 0})`}
+            busy={bulkDeletingGrades}
+            onClose={() => setBulkDeleteTargetStudentIds(null)}
+            onConfirm={() => bulkDeleteTargetStudentIds && executeBulkDeleteStudentGrades(bulkDeleteTargetStudentIds)}
+          />
 
           {/* Add / Edit Grade Modal */}
           <GradeFormModal

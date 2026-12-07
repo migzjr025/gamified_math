@@ -1,7 +1,21 @@
 "use client";
 import { useState, useEffect, ChangeEvent } from "react";
-import { Plus, Trash2, Pencil, Search, Users, Upload, Download, FileSpreadsheet, CheckCircle2, AlertCircle, AlertTriangle, Calendar } from "lucide-react";
+import { Plus, Trash2, Pencil, Search, Users, Upload, Download, FileSpreadsheet, CheckCircle2, AlertCircle, Calendar } from "lucide-react";
 import SidebarNav from "@/components/SidebarNav";
+import ConfirmDialog from "@/components/ui/ConfirmDialog";
+
+const MAX_IMPORT_BYTES = 5 * 1024 * 1024; // 5 MB safety cap against parser DoS
+const FORBIDDEN_ROW_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function sanitizeImportedRow(raw: Record<string, any>): Record<string, any> {
+  const safe: Record<string, any> = {};
+  for (const key of Object.keys(raw)) {
+    if (!FORBIDDEN_ROW_KEYS.has(key)) {
+      safe[key] = raw[key];
+    }
+  }
+  return safe;
+}
 
 interface Student {
   id: number;
@@ -115,7 +129,7 @@ function buildStudentFromRow(row: Record<string, any>): Partial<Student> | null 
 
   let studentId = normalizeStudentId(String(entries.studentid ?? entries.student_id ?? entries.id ?? entries.learnerid ?? entries.studentnumber ?? ""));
   const fullName = String(entries.fullname ?? entries.full_name ?? entries.studentname ?? entries.name ?? entries.learnername ?? "").trim();
-  
+
   const bdayRaw = String(entries.birthday ?? entries.birthdate ?? entries.dob ?? entries.dateofbirth ?? "").trim();
   let birthday: string | null = null;
   if (bdayRaw) {
@@ -228,7 +242,7 @@ export default function StudentsClient({ userName, role }: { userName: string; r
     if (typeof window === "undefined") return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
-    } catch {}
+    } catch { }
   }
 
   async function load() {
@@ -359,7 +373,7 @@ export default function StudentsClient({ userName, role }: { userName: string; r
   async function remove(id: number) {
     try {
       await fetch("/api/students", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
-    } catch {}
+    } catch { }
 
     setItems((prev) => {
       const next = prev.filter((s) => s.id !== id);
@@ -614,6 +628,12 @@ export default function StudentsClient({ userName, role }: { userName: string; r
     const file = event.target.files?.[0];
     if (!file) return;
 
+    if (file.size > MAX_IMPORT_BYTES) {
+      setImportMessage({ type: "error", text: "File is too large. Please upload a spreadsheet under 5 MB." });
+      event.target.value = "";
+      return;
+    }
+
     try {
       setImportLoading(true);
       setImportMessage(null);
@@ -623,7 +643,8 @@ export default function StudentsClient({ userName, role }: { userName: string; r
       const workbook = XLSX.read(arrayBuffer, { type: "array" });
       const firstSheetName = workbook.SheetNames[0];
       const worksheet = workbook.Sheets[firstSheetName];
-      const rows = XLSX.utils.sheet_to_json<Record<string, any>>(worksheet, { defval: "" });
+      const rawRows = XLSX.utils.sheet_to_json<Record<string, any>>(worksheet, { defval: "" });
+      const rows = rawRows.slice(0, 1000).map(sanitizeImportedRow);
 
       if (!rows.length) {
         setImportMessage({ type: "error", text: "The uploaded file has no rows to import." });
@@ -804,11 +825,10 @@ export default function StudentsClient({ userName, role }: { userName: string; r
                 return (
                   <div
                     key={s.id}
-                    className={`glass-card rounded-2xl p-6 transition-all duration-200 relative group border ${
-                      isSelected
+                    className={`glass-card rounded-2xl p-6 transition-all duration-200 relative group border ${isSelected
                         ? "border-violet-500 ring-2 ring-violet-500/50 bg-violet-950/20"
                         : "border-white/10 hover:border-violet-500/30 hover:scale-[1.01]"
-                    }`}
+                      }`}
                   >
                     <div className="flex items-start justify-between mb-4">
                       <div className="flex items-center gap-3">
@@ -826,7 +846,7 @@ export default function StudentsClient({ userName, role }: { userName: string; r
                           {s.fullName.split(" ").map(w => w[0]).join("").slice(0, 2).toUpperCase()}
                         </div>
                       </div>
-                      <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <div className="flex gap-2 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity">
                         <button onClick={() => {
                           setForm({
                             studentId: normalizeStudentId(s.studentId),
@@ -892,8 +912,23 @@ export default function StudentsClient({ userName, role }: { userName: string; r
           )}
 
           {open && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm" onClick={() => { setOpen(false); setEdit(null); }}>
-              <div className="bg-gradient-to-b from-slate-900 to-indigo-950 border border-white/10 rounded-3xl p-8 w-full max-w-lg shadow-2xl" onClick={e => e.stopPropagation()}>
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+              onClick={() => { setOpen(false); setEdit(null); }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setOpen(false);
+                  setEdit(null);
+                }
+              }}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label={edit ? "Edit Student" : "New Student"}
+                className="bg-gradient-to-b from-slate-900 to-indigo-950 border border-white/10 rounded-3xl p-8 w-full max-w-lg shadow-2xl"
+                onClick={e => e.stopPropagation()}
+              >
                 <h2 className="text-2xl font-extrabold text-white mb-6">{edit ? "Edit Student" : "New Student"}</h2>
                 {formError && (
                   <div className="mb-4 p-3 rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-200 text-xs flex items-center gap-2">
@@ -915,9 +950,8 @@ export default function StudentsClient({ userName, role }: { userName: string; r
                         <>
                           <div className="flex items-center justify-between px-1 mb-1">
                             <label className="block text-xs font-medium text-slate-400">Student ID</label>
-                            <span className={`text-[11px] font-mono font-medium ${
-                              hasError ? "text-rose-400" : "text-violet-300"
-                            }`}>
+                            <span className={`text-[11px] font-mono font-medium ${hasError ? "text-rose-400" : "text-violet-300"
+                              }`}>
                               Format: 2026-001
                             </span>
                           </div>
@@ -929,11 +963,10 @@ export default function StudentsClient({ userName, role }: { userName: string; r
                               if (formError) setFormError("");
                             }}
                             placeholder="e.g. 2026-001"
-                            className={`w-full px-4 py-3 rounded-xl bg-white/5 border text-sm font-mono focus:outline-none focus:ring-2 transition ${
-                              hasError
+                            className={`w-full px-4 py-3 rounded-xl bg-white/5 border text-sm font-mono focus:outline-none focus:ring-2 transition ${hasError
                                 ? "border-rose-500/60 focus:ring-rose-400/40 text-rose-200"
                                 : "border-white/10 focus:ring-violet-400/40 text-white"
-                            }`}
+                              }`}
                           />
                           {isFormatInvalid && (
                             <p className="mt-1 px-1 text-[11px] text-rose-400 flex items-center gap-1 font-medium">
@@ -1001,13 +1034,13 @@ export default function StudentsClient({ userName, role }: { userName: string; r
                     <div>
                       <label className="block text-xs font-medium text-slate-400 mb-1 px-1">Grade Level</label>
                       <select value={form.gradeLevel} onChange={e => setForm({ ...form, gradeLevel: e.target.value })} className="w-full px-4 py-3 rounded-xl bg-white/5 border border-white/10 text-sm focus:outline-none focus:ring-2 focus:ring-violet-400/40">
-                        {["Grade 1","Grade 2","Grade 3","Grade 4","Grade 5"].map(g => <option key={g} value={g} className="bg-slate-900">{g}</option>)}
+                        {["Grade 1", "Grade 2", "Grade 3", "Grade 4", "Grade 5"].map(g => <option key={g} value={g} className="bg-slate-900">{g}</option>)}
                       </select>
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-slate-400 mb-1 px-1">Section</label>
                       <select value={form.section} onChange={e => setForm({ ...form, section: e.target.value })} className="w-full px-4 py-3 rounded-xl bg-white/5 border border-white/10 text-sm focus:outline-none focus:ring-2 focus:ring-violet-400/40">
-                        {["A","B","C","D"].map(s => <option key={s} value={s} className="bg-slate-900">Section {s}</option>)}
+                        {["A", "B", "C", "D"].map(s => <option key={s} value={s} className="bg-slate-900">Section {s}</option>)}
                       </select>
                     </div>
                   </div>
@@ -1015,7 +1048,7 @@ export default function StudentsClient({ userName, role }: { userName: string; r
                     <div>
                       <label className="block text-xs font-medium text-slate-400 mb-1 px-1">Gender</label>
                       <select value={form.gender} onChange={e => setForm({ ...form, gender: e.target.value })} className="w-full px-4 py-3 rounded-xl bg-white/5 border border-white/10 text-sm focus:outline-none focus:ring-2 focus:ring-violet-400/40">
-                        {["Male","Female","Other"].map(g => <option key={g} value={g} className="bg-slate-900">{g}</option>)}
+                        {["Male", "Female", "Other"].map(g => <option key={g} value={g} className="bg-slate-900">{g}</option>)}
                       </select>
                     </div>
                     <div>
@@ -1046,89 +1079,40 @@ export default function StudentsClient({ userName, role }: { userName: string; r
           )}
 
           {/* DELETE CONFIRMATION MODAL */}
-          {deleteTarget && (
-            <div
-              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
-              onClick={() => setDeleteTarget(null)}
-            >
-              <div
-                className="bg-slate-900 border border-rose-500/30 rounded-3xl p-6 w-full max-w-md shadow-2xl"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400 mb-4">
-                  <AlertTriangle size={24} />
-                </div>
-                <h3 className="text-xl font-black text-white mb-2">Delete Student Profile?</h3>
-                <p className="text-slate-300 text-sm mb-6 leading-relaxed">
-                  Are you sure you want to delete <strong className="text-white">{deleteTarget.fullName}</strong> ({normalizeStudentId(deleteTarget.studentId)})? This will also remove their associated grade records. This action cannot be undone.
-                </p>
-                <div className="flex gap-3">
-                  <button
-                    onClick={() => setDeleteTarget(null)}
-                    className="flex-1 py-2.5 rounded-xl border border-white/10 text-sm font-semibold text-slate-300 hover:bg-white/5 transition cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={() => {
-                      const targetId = deleteTarget.id;
-                      setDeleteTarget(null);
-                      remove(targetId);
-                    }}
-                    className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm shadow-lg transition cursor-pointer"
-                  >
-                    Delete Student
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
+          <ConfirmDialog
+            open={Boolean(deleteTarget)}
+            title="Delete Student Profile?"
+            description={
+              <>
+                Are you sure you want to delete <strong className="text-white">{deleteTarget?.fullName}</strong> (
+                {deleteTarget ? normalizeStudentId(deleteTarget.studentId) : ""})? This will also remove their associated grade records. This action cannot be undone.
+              </>
+            }
+            confirmLabel="Delete Student"
+            onClose={() => setDeleteTarget(null)}
+            onConfirm={() => {
+              if (!deleteTarget) return;
+              const targetId = deleteTarget.id;
+              setDeleteTarget(null);
+              remove(targetId);
+            }}
+          />
 
           {/* BULK DELETE CONFIRMATION MODAL */}
-          {bulkDeleteTarget && (
-            <div
-              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
-              onClick={() => !bulkDeleting && setBulkDeleteTarget(null)}
-            >
-              <div
-                className="bg-slate-900 border border-rose-500/30 rounded-3xl p-6 w-full max-w-md shadow-2xl"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400 mb-4">
-                  <AlertTriangle size={24} />
-                </div>
-                <h3 className="text-xl font-black text-white mb-2">
-                  Delete {bulkDeleteTarget.length} Students?
-                </h3>
-                <p className="text-slate-300 text-sm mb-6 leading-relaxed">
-                  Are you sure you want to delete these <strong className="text-white">{bulkDeleteTarget.length} students</strong>? This will also permanently remove all their associated grade and quiz performance records. This action cannot be undone.
-                </p>
-                <div className="flex gap-3">
-                  <button
-                    onClick={() => setBulkDeleteTarget(null)}
-                    disabled={bulkDeleting}
-                    className="flex-1 py-2.5 rounded-xl border border-white/10 text-sm font-semibold text-slate-300 hover:bg-white/5 transition cursor-pointer disabled:opacity-50"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={() => bulkRemove(bulkDeleteTarget)}
-                    disabled={bulkDeleting}
-                    className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm shadow-lg transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
-                  >
-                    {bulkDeleting ? (
-                      <span>Deleting...</span>
-                    ) : (
-                      <>
-                        <Trash2 size={15} />
-                        <span>Delete {bulkDeleteTarget.length} Students</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
+          <ConfirmDialog
+            open={Boolean(bulkDeleteTarget)}
+            title={`Delete ${bulkDeleteTarget?.length || 0} Students?`}
+            description={
+              <>
+                Are you sure you want to delete these{" "}
+                <strong className="text-white">{bulkDeleteTarget?.length || 0} students</strong>? This will also permanently remove all their associated grade and quiz performance records. This action cannot be undone.
+              </>
+            }
+            confirmLabel={`Delete ${bulkDeleteTarget?.length || 0} Students`}
+            busy={bulkDeleting}
+            onClose={() => setBulkDeleteTarget(null)}
+            onConfirm={() => bulkDeleteTarget && bulkRemove(bulkDeleteTarget)}
+          />
         </div>
       </main>
     </div>

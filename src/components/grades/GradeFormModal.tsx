@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useId } from "react";
 import { AlertTriangle, Calendar } from "lucide-react";
 import { GradeRow, StudentMeta } from "./types";
 import { formatGradeDateTime } from "./utils";
@@ -44,6 +44,17 @@ export default function GradeFormModal({
   onClose,
   onSave,
 }: GradeFormModalProps) {
+  const titleId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !saving) onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, saving, onClose]);
+
   if (!open) return null;
 
   return (
@@ -52,10 +63,13 @@ export default function GradeFormModal({
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
         className="bg-gradient-to-b from-slate-900 to-indigo-950 border border-white/10 rounded-3xl p-8 w-full max-w-lg shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <h2 className="text-2xl font-extrabold text-white mb-6">
+        <h2 id={titleId} className="text-2xl font-extrabold text-white mb-6">
           {edit ? "Edit Grade & Remarks" : "Log New Grade"}
         </h2>
 

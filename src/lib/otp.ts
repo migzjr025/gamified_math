@@ -1,15 +1,13 @@
+import { randomInt } from "crypto";
 import { db } from "@/db";
-import { otpCodes, users } from "@/db/schema";
+import { otpCodes } from "@/db/schema";
 import { eq, and, gt, desc } from "drizzle-orm";
 import { sendOTPEmail } from "@/lib/email";
 
 export type OTPType = "signup_verification" | "first_login_mfa";
 
 export function generateOTPCode(): string {
-  // Generate cryptographically-like 6-digit numeric OTP (100000 to 999999)
-  const min = 100000;
-  const max = 999999;
-  return Math.floor(min + Math.random() * (max - min + 1)).toString();
+  return randomInt(100000, 1000000).toString();
 }
 
 export async function createAndSendOTP(email: string, type: OTPType, recipientName?: string) {

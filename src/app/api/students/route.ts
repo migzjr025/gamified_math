@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { randomUUID } from "node:crypto";
 import { eq, and, or, isNull, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { students, gameResults, grades, studentAchievements } from "@/db/schema";
-import { getSessionUser } from "@/lib/auth";
+import { requireApiAuth } from "@/lib/auth";
 
 function computeAge(birthdayStr?: string | null): number | null {
   if (!birthdayStr) return null;
@@ -74,17 +73,19 @@ function normalizeStudentId(rawId: string | null | undefined, fallbackIndex: num
 }
 
 export async function GET(req: NextRequest) {
+  const { user: sessionUser, error } = await requireApiAuth(req);
+  if (error) return error;
+
   try {
-    const sessionUser = await getSessionUser(req);
-    const userId = sessionUser?.id || 1;
-    const isTeacher = sessionUser && sessionUser.role === "teacher" && !(sessionUser as any).isGameClient;
+    const userId = sessionUser.id;
+    const isTeacher = sessionUser.role === "teacher" && !sessionUser.isGameClient;
 
     let data = isTeacher
       ? await db
-          .select()
-          .from(students)
-          .where(or(eq(students.userId, userId), isNull(students.userId)))
-          .orderBy(students.id)
+        .select()
+        .from(students)
+        .where(or(eq(students.userId, userId), isNull(students.userId)))
+        .orderBy(students.id)
       : await db.select().from(students).orderBy(students.id);
 
     // Auto-seed default students into database if empty
@@ -93,7 +94,7 @@ export async function GET(req: NextRequest) {
         try {
           const { id: _, ...payload } = s;
           await db.insert(students).values({ ...payload, userId: 1 });
-        } catch {}
+        } catch { }
       }
       data = await db.select().from(students).orderBy(students.id);
     }
@@ -115,7 +116,7 @@ export async function GET(req: NextRequest) {
         updates.userId = 1;
       }
       if (Object.keys(updates).length > 0) {
-        db.update(students).set(updates).where(eq(students.id, s.id)).catch(() => {});
+        db.update(students).set(updates).where(eq(students.id, s.id)).catch(() => { });
       }
     }
 
@@ -127,12 +128,25 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const { user: sessionUser, error } = await requireApiAuth(req, { allowedRoles: ["teacher", "admin"] });
+  if (error) return error;
+
+  let body: any;
   try {
-    const sessionUser = await getSessionUser(req);
-    const userId = sessionUser?.id || 1;
-    const body = await req.json();
-    const fullName = String(body.fullName || "").trim();
-    const birthday = body.birthday ? String(body.birthday).trim() : null;
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON request body." }, { status: 400 });
+  }
+
+  try {
+    const userId = sessionUser.id;
+    const fullName = String(body.fullName || "").trim().slice(0, 255);
+    const birthday = body.birthday ? String(body.birthday).trim().slice(0, 50) : null;
+    const gradeLevel = String(body.gradeLevel || "Grade 2").trim().slice(0, 50);
+    const section = String(body.section || "A").trim().slice(0, 50);
+    const gender = String(body.gender || "Male").trim().slice(0, 20);
+    const rawColor = String(body.avatarColor || "#6366f1").trim();
+    const avatarColor = /^#[0-9a-fA-F]{3,8}$/.test(rawColor) ? rawColor : "#6366f1";
 
     if (!fullName) {
       return NextResponse.json({ error: "Student name is required." }, { status: 400 });
@@ -152,9 +166,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Please enter a valid birthdate." }, { status: 400 });
     }
 
-    const { id: _ignoreId, ...insertData } = body;
-
-    let studentId = String(body.studentId || "").trim();
+    let studentId = String(body.studentId || "").trim().slice(0, 50);
 
     if (!studentId) {
       const currentYear = new Date().getFullYear();
@@ -190,11 +202,14 @@ export async function POST(req: NextRequest) {
       }
 
       const result = await db.insert(students).values({
-        ...insertData,
         studentId,
         fullName,
         birthday,
         age,
+        gradeLevel,
+        section,
+        gender,
+        avatarColor,
         userId,
       }).returning();
 
@@ -219,61 +234,87 @@ export async function POST(req: NextRequest) {
         birthday,
         age,
         userId,
-        gradeLevel: body.gradeLevel || "Grade 2",
-        section: body.section || "A",
-        gender: body.gender || "Male",
-        avatarColor: body.avatarColor || "#6366f1",
+        gradeLevel,
+        section,
+        gender,
+        avatarColor,
       };
       list.push(newStudent);
       console.warn("Students DB offline during create, saved into memory fallback list:", newStudent.studentId);
       return NextResponse.json(newStudent);
     }
-  } catch (error) {
-    console.error("Students create error", error);
+  } catch (err) {
+    console.error("Students create error", err);
     return NextResponse.json({ error: "Failed to create student" }, { status: 500 });
   }
 }
 
 export async function PUT(req: NextRequest) {
-  try {
-    const sessionUser = await getSessionUser(req);
-    const userId = sessionUser?.id || 1;
-    const isAdmin = sessionUser?.role === "admin";
-    const body = await req.json();
-    const { id, ...rest } = body;
+  const { user: sessionUser, error } = await requireApiAuth(req, { allowedRoles: ["teacher", "admin"] });
+  if (error) return error;
 
-    if (rest.studentId) {
-      rest.studentId = String(rest.studentId).trim();
+  let body: any;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON request body." }, { status: 400 });
+  }
+
+  try {
+    const userId = sessionUser.id;
+    const isAdmin = sessionUser.role === "admin" || Boolean(sessionUser.isGameClient);
+    const id = Number(body.id);
+    if (!id || !Number.isInteger(id) || id <= 0) {
+      return NextResponse.json({ error: "A valid positive student ID is required." }, { status: 400 });
+    }
+
+    const updates: Record<string, any> = { updatedAt: new Date() };
+    if (body.fullName !== undefined) {
+      const cleanName = String(body.fullName).trim().slice(0, 255);
+      if (!cleanName) return NextResponse.json({ error: "Student name cannot be empty." }, { status: 400 });
+      updates.fullName = cleanName;
+    }
+    if (body.gradeLevel !== undefined) updates.gradeLevel = String(body.gradeLevel).trim().slice(0, 50);
+    if (body.section !== undefined) updates.section = String(body.section).trim().slice(0, 50);
+    if (body.gender !== undefined) updates.gender = String(body.gender).trim().slice(0, 20);
+    if (body.avatarColor !== undefined) {
+      const rawColor = String(body.avatarColor).trim();
+      if (/^#[0-9a-fA-F]{3,8}$/.test(rawColor)) updates.avatarColor = rawColor;
+    }
+
+    if (body.studentId) {
+      const cleanStudentId = String(body.studentId).trim().slice(0, 50);
       const STUDENT_ID_REGEX = /^([a-zA-Z]-)?\d{2,4}-\d{3,}$/;
-      if (!STUDENT_ID_REGEX.test(rest.studentId)) {
+      if (!STUDENT_ID_REGEX.test(cleanStudentId)) {
         return NextResponse.json({
           error: "Invalid format! Must follow YYYY-001 or YY-001 (e.g. 2026-001 or 23-0095)",
         }, { status: 400 });
       }
       try {
-        const duplicateCheck = await db.select().from(students).where(eq(students.studentId, rest.studentId)).limit(1);
+        const duplicateCheck = await db.select().from(students).where(eq(students.studentId, cleanStudentId)).limit(1);
         if (duplicateCheck.length > 0 && duplicateCheck[0].id !== id) {
           return NextResponse.json({
-            error: `Student ID "${rest.studentId}" is already assigned to another student.`,
+            error: `Student ID "${cleanStudentId}" is already assigned to another student.`,
           }, { status: 409 });
         }
       } catch (checkErr: any) {
         if (checkErr?.code === "23505" || String(checkErr?.message || "").toLowerCase().includes("unique")) {
           return NextResponse.json({
-            error: `Student ID "${rest.studentId}" is already assigned to another student.`,
+            error: `Student ID "${cleanStudentId}" is already assigned to another student.`,
           }, { status: 409 });
         }
         const list = getFallbackStudents();
-        if (list.some((s) => s.studentId === rest.studentId && s.id !== id)) {
+        if (list.some((s) => s.studentId === cleanStudentId && s.id !== id)) {
           return NextResponse.json({
-            error: `Student ID "${rest.studentId}" is already assigned to another student.`,
+            error: `Student ID "${cleanStudentId}" is already assigned to another student.`,
           }, { status: 409 });
         }
       }
+      updates.studentId = cleanStudentId;
     }
 
-    if (rest.birthday !== undefined) {
-      const bdayStr = rest.birthday ? String(rest.birthday).trim() : "";
+    if (body.birthday !== undefined) {
+      const bdayStr = body.birthday ? String(body.birthday).trim().slice(0, 50) : "";
       if (!bdayStr) {
         return NextResponse.json({ error: "Birthdate is required." }, { status: 400 });
       }
@@ -284,87 +325,95 @@ export async function PUT(req: NextRequest) {
       if (bDate > new Date()) {
         return NextResponse.json({ error: "Birthdate cannot be in the future." }, { status: 400 });
       }
-      rest.birthday = bdayStr;
-      rest.age = computeAge(bdayStr);
+      updates.birthday = bdayStr;
+      updates.age = computeAge(bdayStr);
     }
 
-    if ("age" in rest && rest.age !== null && rest.age !== undefined && rest.age !== "") {
-      const parsedAge = Number(rest.age);
+    if ("age" in body && body.age !== null && body.age !== undefined && body.age !== "" && updates.age === undefined) {
+      const parsedAge = Number(body.age);
       if (!Number.isInteger(parsedAge) || parsedAge < 0) {
         return NextResponse.json({ error: "Age must be a non-negative whole number." }, { status: 400 });
       }
-      rest.age = parsedAge;
+      updates.age = parsedAge;
     }
 
     const whereClause = isAdmin
       ? eq(students.id, id)
-      : and(eq(students.id, id), eq(students.userId, userId));
+      : and(eq(students.id, id), or(eq(students.userId, userId), isNull(students.userId)));
 
     try {
-      const result = await db.update(students).set(rest).where(whereClause).returning();
-      return NextResponse.json(result[0] || { id, ...rest });
+      const result = await db.update(students).set(updates).where(whereClause).returning();
+      return NextResponse.json(result[0] || { id, ...updates });
     } catch (dbErr: any) {
       if (dbErr?.code === "23505" || String(dbErr?.message || "").toLowerCase().includes("unique")) {
         return NextResponse.json({
-          error: `Student ID "${rest.studentId}" is already assigned to another student.`,
+          error: `Student ID "${updates.studentId}" is already assigned to another student.`,
         }, { status: 409 });
       }
       console.warn("Students DB offline during update, updating memory fallback list");
       const list = getFallbackStudents();
       const idx = list.findIndex((s) => s.id === id);
       if (idx !== -1) {
-        list[idx] = { ...list[idx], ...rest, id };
+        list[idx] = { ...list[idx], ...updates, id };
         return NextResponse.json(list[idx]);
       }
-      return NextResponse.json({ id, ...rest });
+      return NextResponse.json({ id, ...updates });
     }
-  } catch (error) {
-    console.error("Students update error", error);
+  } catch (err) {
+    console.error("Students update error", err);
     return NextResponse.json({ error: "Failed to update student" }, { status: 500 });
   }
 }
 
 export async function DELETE(req: NextRequest) {
+  const { user: sessionUser, error } = await requireApiAuth(req, { allowedRoles: ["teacher", "admin"] });
+  if (error) return error;
+
+  let body: any;
   try {
-    const sessionUser = await getSessionUser(req);
-    if (!sessionUser) {
-      return NextResponse.json({
-        error: "Unauthorized. Teacher or administrator credentials required to delete student profiles.",
-      }, { status: 401 });
-    }
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON request body." }, { status: 400 });
+  }
+
+  try {
     const userId = sessionUser.id;
-    const isAdmin = sessionUser.role === "admin" || (sessionUser as any).isGameClient;
-    const body = await req.json();
+    const isAdmin = sessionUser.role === "admin" || Boolean(sessionUser.isGameClient);
 
     // Support bulk delete via { ids: number[] }
     if (Array.isArray(body?.ids)) {
-      const targetIds = body.ids.map(Number).filter((n: number) => !isNaN(n) && n > 0);
+      const targetIds = body.ids.map(Number).filter((n: number) => Number.isInteger(n) && n > 0);
       if (targetIds.length === 0) {
         return NextResponse.json({ error: "At least one valid positive student ID is required." }, { status: 400 });
       }
 
       const whereClause = isAdmin
         ? inArray(students.id, targetIds)
-        : and(inArray(students.id, targetIds), eq(students.userId, userId));
+        : and(inArray(students.id, targetIds), or(eq(students.userId, userId), isNull(students.userId)));
 
+      let authorizedIds = targetIds;
       try {
-        try {
-          await db.delete(gameResults).where(inArray(gameResults.studentId, targetIds));
-        } catch (childErr) {
-          console.warn("Could not cascade delete gameResults for bulk delete:", childErr);
-        }
-        try {
-          await db.delete(grades).where(inArray(grades.studentId, targetIds));
-        } catch (childErr) {
-          console.warn("Could not cascade delete grades for bulk delete:", childErr);
-        }
-        try {
-          await db.delete(studentAchievements).where(inArray(studentAchievements.studentId, targetIds));
-        } catch (childErr) {
-          console.warn("Could not cascade delete studentAchievements for bulk delete:", childErr);
-        }
+        const ownedRows = await db.select({ id: students.id }).from(students).where(whereClause);
+        authorizedIds = ownedRows.map((r) => r.id);
+        if (authorizedIds.length > 0) {
+          try {
+            await db.delete(gameResults).where(inArray(gameResults.studentId, authorizedIds));
+          } catch (childErr) {
+            console.warn("Could not cascade delete gameResults for bulk delete:", childErr);
+          }
+          try {
+            await db.delete(grades).where(inArray(grades.studentId, authorizedIds));
+          } catch (childErr) {
+            console.warn("Could not cascade delete grades for bulk delete:", childErr);
+          }
+          try {
+            await db.delete(studentAchievements).where(inArray(studentAchievements.studentId, authorizedIds));
+          } catch (childErr) {
+            console.warn("Could not cascade delete studentAchievements for bulk delete:", childErr);
+          }
 
-        await db.delete(students).where(whereClause);
+          await db.delete(students).where(inArray(students.id, authorizedIds));
+        }
       } catch {
         console.warn("Students DB offline during bulk delete, removing from memory fallback list");
         const idSet = new Set(targetIds);
@@ -375,25 +424,29 @@ export async function DELETE(req: NextRequest) {
         __inMemoryGrades?: any[];
       };
       if (globalForGrades.__inMemoryGrades) {
-        const idSet = new Set(targetIds);
+        const idSet = new Set(authorizedIds);
         globalForGrades.__inMemoryGrades = globalForGrades.__inMemoryGrades.filter(
           (g) => !idSet.has(g.studentId)
         );
       }
 
-      return NextResponse.json({ success: true, count: targetIds.length, deletedIds: targetIds });
+      return NextResponse.json({ success: true, count: authorizedIds.length, deletedIds: authorizedIds });
     }
 
     const targetId = Number(body.id);
-    if (!targetId || isNaN(targetId) || targetId <= 0) {
+    if (!targetId || !Number.isInteger(targetId) || targetId <= 0) {
       return NextResponse.json({ error: "A valid positive student ID is required." }, { status: 400 });
     }
 
     const whereClause = isAdmin
       ? eq(students.id, targetId)
-      : and(eq(students.id, targetId), eq(students.userId, userId));
+      : and(eq(students.id, targetId), or(eq(students.userId, userId), isNull(students.userId)));
 
     try {
+      const owned = await db.select({ id: students.id }).from(students).where(whereClause).limit(1);
+      if (owned.length === 0) {
+        return NextResponse.json({ error: "Student not found or permission denied." }, { status: 404 });
+      }
       // Explicitly delete associated records first to prevent orphaned data in PostgreSQL
       try {
         await db.delete(gameResults).where(eq(gameResults.studentId, targetId));
@@ -411,7 +464,7 @@ export async function DELETE(req: NextRequest) {
         console.warn("Could not cascade delete studentAchievements:", childErr);
       }
 
-      await db.delete(students).where(whereClause);
+      await db.delete(students).where(eq(students.id, targetId));
     } catch {
       console.warn("Students DB offline during delete, removing from memory fallback list");
       globalForStudents.__inMemoryStudents = getFallbackStudents().filter((s) => s.id !== targetId);
@@ -428,8 +481,8 @@ export async function DELETE(req: NextRequest) {
     }
 
     return NextResponse.json({ success: true });
-  } catch (error) {
-    console.error("Students delete error", error);
+  } catch (err) {
+    console.error("Students delete error", err);
     return NextResponse.json({ error: "Failed to delete student" }, { status: 500 });
   }
 }

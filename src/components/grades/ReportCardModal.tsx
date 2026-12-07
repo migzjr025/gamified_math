@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState } from "react";
-import { Sparkles, X, Calendar, BookOpen, Pencil, Trash2, Printer, AlertTriangle } from "lucide-react";
+import React, { useEffect, useId, useState } from "react";
+import { Sparkles, X, Calendar, BookOpen, Pencil, Trash2, Printer } from "lucide-react";
 import { StudentGroup, GradeRow } from "./types";
 import { formatGradeDateTime, getScoreRating, formatLaymanFeedback, getQuarterOrder, getQuarterShortLabel, parseTermAndSummative } from "./utils";
+import ConfirmDialog from "../ui/ConfirmDialog";
 
 interface ReportCardModalProps {
   activeStudent: StudentGroup;
@@ -25,6 +26,15 @@ export default function ReportCardModal({
 }: ReportCardModalProps) {
   const [selectedGradeIds, setSelectedGradeIds] = useState<number[]>([]);
   const [confirmBulkOpen, setConfirmBulkOpen] = useState(false);
+  const titleId = useId();
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !confirmBulkOpen) onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [confirmBulkOpen, onClose]);
 
   function toggleSelectGrade(id: number) {
     setSelectedGradeIds((prev) =>
@@ -48,6 +58,9 @@ export default function ReportCardModal({
     >
       <div
         id="printable-report-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
         className="bg-gradient-to-b from-slate-900 via-indigo-950 to-slate-950 border border-white/15 rounded-3xl p-6 md:p-8 w-full max-w-2xl shadow-2xl max-h-[90vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
@@ -69,7 +82,7 @@ export default function ReportCardModal({
               <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-violet-500/20 text-violet-300 text-[11px] font-bold mb-1 border border-violet-400/30">
                 <Sparkles size={12} /> Student Progress Report Card
               </div>
-              <h2 className="text-2xl font-black text-white">{activeStudent.studentName}</h2>
+              <h2 id={titleId} className="text-2xl font-black text-white">{activeStudent.studentName}</h2>
               <div className="flex flex-wrap items-center gap-2 mt-1">
                 <span className="text-xs px-2.5 py-0.5 rounded-md bg-white/10 text-violet-300 font-mono font-bold">
                   {activeStudent.studentNumber}
@@ -194,11 +207,10 @@ export default function ReportCardModal({
             return (
               <div
                 key={g.id}
-                className={`p-5 rounded-2xl transition shadow-sm border ${
-                  isSelected
+                className={`p-5 rounded-2xl transition shadow-sm border ${isSelected
                     ? "bg-violet-950/20 border-violet-500 ring-2 ring-violet-500/40"
                     : "bg-white/5 border-white/10 hover:border-violet-500/30"
-                }`}
+                  }`}
               >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
                   <div className="flex items-center gap-3">
@@ -308,47 +320,26 @@ export default function ReportCardModal({
         </div>
 
         {/* Bulk Delete Confirm Inside Report Card */}
-        {confirmBulkOpen && (
-          <div
-            className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
-            onClick={() => setConfirmBulkOpen(false)}
-          >
-            <div
-              className="bg-slate-900 border border-rose-500/30 rounded-3xl p-6 w-full max-w-md shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400 mb-4">
-                <AlertTriangle size={24} />
-              </div>
-              <h3 className="text-xl font-black text-white mb-2">
-                Delete {selectedGradeIds.length} Grade Records?
-              </h3>
-              <p className="text-slate-300 text-sm mb-6 leading-relaxed">
-                Are you sure you want to delete <strong className="text-white">{selectedGradeIds.length} grade records</strong> for this student? This action cannot be undone.
-              </p>
-              <div className="flex gap-3">
-                <button
-                  onClick={() => setConfirmBulkOpen(false)}
-                  className="flex-1 py-2.5 rounded-xl border border-white/10 text-sm font-semibold text-slate-300 hover:bg-white/5 transition cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={() => {
-                    if (onBulkDeleteGrades) {
-                      onBulkDeleteGrades(selectedGradeIds);
-                    }
-                    setSelectedGradeIds([]);
-                    setConfirmBulkOpen(false);
-                  }}
-                  className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm shadow-lg transition cursor-pointer"
-                >
-                  Delete Selected
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        <ConfirmDialog
+          open={confirmBulkOpen}
+          zIndexClass="z-[60]"
+          title={`Delete ${selectedGradeIds.length} Grade Records?`}
+          description={
+            <>
+              Are you sure you want to delete{" "}
+              <strong className="text-white">{selectedGradeIds.length} grade records</strong> for this student? This action cannot be undone.
+            </>
+          }
+          confirmLabel="Delete Selected"
+          onClose={() => setConfirmBulkOpen(false)}
+          onConfirm={() => {
+            if (onBulkDeleteGrades) {
+              onBulkDeleteGrades(selectedGradeIds);
+            }
+            setSelectedGradeIds([]);
+            setConfirmBulkOpen(false);
+          }}
+        />
       </div>
     </div>
   );

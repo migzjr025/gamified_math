@@ -4,22 +4,40 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { createSession } from "@/lib/auth";
+import { checkRateLimit, getClientIp, rateLimitResponse } from "@/lib/rate-limit";
+
+const VALID_OTP_TYPES = new Set<OTPType>(["signup_verification", "first_login_mfa"]);
 
 export async function POST(req: NextRequest) {
+  let body: any;
   try {
-    const { email, code, type } = await req.json();
-    if (!email || !code || !type) {
-      return NextResponse.json({ success: false, error: "Email, code, and type are required." }, { status: 400 });
-    }
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ success: false, error: "Invalid request payload." }, { status: 400 });
+  }
 
-    const cleanEmail = (email || "").trim().toLowerCase();
-    const verifyResult = await verifyOTPCode(cleanEmail, code, type as OTPType);
+  const cleanEmail = String(body?.email || "").trim().toLowerCase();
+  const code = String(body?.code || "").trim();
+  const type = String(body?.type || "").trim() as OTPType;
+
+  if (!cleanEmail || !/^\d{6}$/.test(code) || !VALID_OTP_TYPES.has(type)) {
+    return NextResponse.json({ success: false, error: "Valid email, 6-digit code, and type are required." }, { status: 400 });
+  }
+
+  const ip = getClientIp(req);
+  const ipLimit = checkRateLimit(`verify-otp:ip:${ip}`, 15, 15 * 60 * 1000);
+  if (!ipLimit.allowed) return rateLimitResponse(ipLimit.retryAfterSec);
+
+  const emailLimit = checkRateLimit(`verify-otp:email:${cleanEmail}`, 10, 15 * 60 * 1000);
+  if (!emailLimit.allowed) return rateLimitResponse(emailLimit.retryAfterSec);
+
+  try {
+    const verifyResult = await verifyOTPCode(cleanEmail, code, type);
 
     if (!verifyResult.success) {
       return NextResponse.json({ success: false, error: verifyResult.error }, { status: 400 });
     }
 
-    // Update user verification status in database
     const updatedUsers = await db
       .update(users)
       .set({
@@ -52,8 +70,8 @@ export async function POST(req: NextRequest) {
       message: "Verification successful! You are now logged in.",
       user: { id: user.id, email: user.email, name: user.name, role: user.role, approved: true },
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error("Verify OTP error:", error);
-    return NextResponse.json({ success: false, error: error?.message || "Failed to verify security code." }, { status: 500 });
+    return NextResponse.json({ success: false, error: "Failed to verify security code. Please try again." }, { status: 500 });
   }
 }

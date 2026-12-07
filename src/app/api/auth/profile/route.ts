@@ -125,8 +125,8 @@ export async function PUT(req: NextRequest) {
     }
 
     return NextResponse.json({ success: true, message: "No changes detected." });
-  } catch (error: any) {
+  } catch (error) {
     console.error("Profile update error:", error);
-    return NextResponse.json({ error: error?.message || "Failed to update profile." }, { status: 500 });
+    return NextResponse.json({ error: "Failed to update profile." }, { status: 500 });
   }
 }

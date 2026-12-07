@@ -3,11 +3,14 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { createHmac, timingSafeEqual } from "crypto";
 
 export const GAME_API_KEY = process.env.GAME_API_KEY || "COGNITIVE-QUEST-MATATAG-2026";
-const SESSION_SECRET = process.env.SESSION_SECRET || process.env.GAME_API_KEY || "cognitive-quest-session-secret-matatag-2026";
+const SESSION_SECRET =
+  process.env.SESSION_SECRET ||
+  process.env.GAME_API_KEY ||
+  "cognitive-quest-session-secret-matatag-2026";
 
 export interface SessionUser {
   id: number;
@@ -16,6 +19,15 @@ export interface SessionUser {
   role: string;
   grade?: string;
   isGameClient?: boolean;
+}
+
+/**
+ * Constant-time string comparison hashed through HMAC to avoid length timing leaks.
+ */
+export function safeTokenEqual(a: string, b: string): boolean {
+  const digestA = createHmac("sha256", SESSION_SECRET).update(a).digest();
+  const digestB = createHmac("sha256", SESSION_SECRET).update(b).digest();
+  return timingSafeEqual(digestA, digestB);
 }
 
 /**
@@ -31,34 +43,28 @@ function signSessionPayload(payload: object): string {
 
 /**
  * Verifies a signed session token using constant-time comparison.
- * Supports transparent fallback to legacy raw JSON during session transition.
+ * Rejects unsigned payloads so raw JSON cookies cannot forge sessions.
  */
 function verifySessionToken<T>(token: string): T | null {
-  if (!token || typeof token !== "string") return null;
+  if (!token || typeof token !== "string" || !token.includes(".")) return null;
 
-  if (token.includes(".")) {
-    const parts = token.split(".");
-    if (parts.length !== 2) return null;
-    const [dataB64, signature] = parts;
-    if (!dataB64 || !signature) return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [dataB64, signature] = parts;
+  if (!dataB64 || !signature) return null;
 
-    const expectedSignature = createHmac("sha256", SESSION_SECRET).update(dataB64).digest("base64url");
-    if (signature.length !== expectedSignature.length) return null;
-    if (!timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSignature))) {
-      return null;
-    }
-
-    try {
-      const decoded = Buffer.from(dataB64, "base64url").toString("utf-8");
-      return JSON.parse(decoded) as T;
-    } catch {
-      return null;
-    }
+  const expectedSignature = createHmac("sha256", SESSION_SECRET)
+    .update(dataB64)
+    .digest("base64url");
+  const sigBuf = Buffer.from(signature);
+  const expBuf = Buffer.from(expectedSignature);
+  if (sigBuf.length !== expBuf.length || !timingSafeEqual(sigBuf, expBuf)) {
+    return null;
   }
 
-  // Fallback for legacy JSON sessions (allows active sessions to transition cleanly)
   try {
-    return JSON.parse(token) as T;
+    const decoded = Buffer.from(dataB64, "base64url").toString("utf-8");
+    return JSON.parse(decoded) as T;
   } catch {
     return null;
   }
@@ -75,7 +81,7 @@ export async function getSessionUser(req?: NextRequest | Request): Promise<Sessi
       headerKey = headerStore.get("x-game-key") || headerStore.get("X-Game-Key");
     }
 
-    if (headerKey && headerKey.trim() === GAME_API_KEY) {
+    if (headerKey && safeTokenEqual(headerKey.trim(), GAME_API_KEY)) {
       const teacherId = Number(process.env.GAME_TEACHER_ID) || 1;
       return {
         id: teacherId,
@@ -85,9 +91,9 @@ export async function getSessionUser(req?: NextRequest | Request): Promise<Sessi
         isGameClient: true,
       };
     }
-  } catch {}
+  } catch { }
 
-  // 2. Check session cookie
+  // 2. Check signed session cookie
   const cookieStore = await cookies();
   const session = cookieStore.get("session");
   if (!session?.value) return null;
@@ -115,6 +121,35 @@ export async function getSessionUser(req?: NextRequest | Request): Promise<Sessi
     }
     return null;
   }
+}
+
+export async function requireApiAuth(
+  req?: NextRequest | Request,
+  options?: { allowedRoles?: string[]; allowGameClient?: boolean }
+): Promise<{ user: SessionUser; error: null } | { user: null; error: NextResponse }> {
+  const user = await getSessionUser(req);
+  if (!user) {
+    return {
+      user: null,
+      error: NextResponse.json({ error: "Unauthorized. Authentication required." }, { status: 401 }),
+    };
+  }
+
+  if (options?.allowGameClient === false && user.isGameClient) {
+    return {
+      user: null,
+      error: NextResponse.json({ error: "Forbidden. Interactive user session required." }, { status: 403 }),
+    };
+  }
+
+  if (options?.allowedRoles && !options.allowedRoles.includes(user.role)) {
+    return {
+      user: null,
+      error: NextResponse.json({ error: "Forbidden. Insufficient permissions." }, { status: 403 }),
+    };
+  }
+
+  return { user, error: null };
 }
 
 export async function requireAuth() {

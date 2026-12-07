@@ -2,13 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq, and, or, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { gameResults, grades, students } from "@/db/schema";
-import { getSessionUser } from "@/lib/auth";
+import { requireApiAuth } from "@/lib/auth";
 
-export async function GET(req?: NextRequest) {
+export async function GET(req: NextRequest) {
+  const { user: sessionUser, error } = await requireApiAuth(req);
+  if (error) return error;
+
   try {
-    const sessionUser = req ? await getSessionUser(req) : await getSessionUser();
-    const userId = sessionUser?.id || 1;
-    const isTeacher = sessionUser && sessionUser.role === "teacher" && !(sessionUser as any).isGameClient;
+    const userId = sessionUser.id;
+    const isTeacher = sessionUser.role === "teacher" && !sessionUser.isGameClient;
 
     const query = db
       .select({
@@ -31,13 +33,13 @@ export async function GET(req?: NextRequest) {
 
     const data = isTeacher
       ? await query.where(
-          or(
-            eq(gameResults.userId, userId),
-            isNull(gameResults.userId),
-            eq(students.userId, userId),
-            isNull(students.userId)
-          )
+        or(
+          eq(gameResults.userId, userId),
+          isNull(gameResults.userId),
+          eq(students.userId, userId),
+          isNull(students.userId)
         )
+      )
       : await query;
 
     return NextResponse.json(data);
@@ -48,6 +50,9 @@ export async function GET(req?: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const { user: sessionUser, error } = await requireApiAuth(req, { allowedRoles: ["teacher", "admin"] });
+  if (error) return error;
+
   let body: any;
   try {
     body = await req.json();
@@ -56,7 +61,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const sessionUser = await getSessionUser(req);
+    const isPrivileged = sessionUser.role === "admin" || Boolean(sessionUser.isGameClient);
     const rawStudentId = Number(body.studentId);
     if (!Number.isFinite(rawStudentId) || rawStudentId <= 0) {
       return NextResponse.json({ error: "A valid positive studentId is required." }, { status: 400 });
@@ -100,8 +105,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (!isPrivileged && targetStudent[0].userId && targetStudent[0].userId !== sessionUser.id) {
+      return NextResponse.json({ error: "Forbidden. You cannot record results for another teacher's student." }, { status: 403 });
+    }
+
     const resolvedStudentId = targetStudent[0].id;
-    const effectiveUserId = targetStudent[0]?.userId || sessionUser?.id || 1;
+    const effectiveUserId = targetStudent[0]?.userId || sessionUser.id;
 
     const totalQuestions = Number.isFinite(Number(body.totalQuestions)) ? Math.max(0, Number(body.totalQuestions)) : 5;
     const correctAnswers = Number.isFinite(Number(body.correctAnswers)) ? Math.max(0, Number(body.correctAnswers)) : 0;
@@ -278,6 +287,9 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const { user: sessionUser, error } = await requireApiAuth(req, { allowedRoles: ["teacher", "admin"] });
+  if (error) return error;
+
   let body: any = {};
   try {
     body = await req.json();
@@ -286,9 +298,8 @@ export async function DELETE(req: NextRequest) {
   }
 
   try {
-    const sessionUser = await getSessionUser(req);
-    const userId = sessionUser?.id || 1;
-    const isAdmin = sessionUser?.role === "admin";
+    const userId = sessionUser.id;
+    const isAdmin = sessionUser.role === "admin" || Boolean(sessionUser.isGameClient);
 
     const { searchParams } = new URL(req.url);
     const idParam = searchParams.get("id") || body?.id;
@@ -298,6 +309,9 @@ export async function DELETE(req: NextRequest) {
     const deleteAll = searchParams.get("all") === "true" || body?.all === true || body?.deleteAll === true;
 
     if (deleteAll) {
+      if (!isAdmin) {
+        return NextResponse.json({ error: "Forbidden. Admin privileges required to delete all game results." }, { status: 403 });
+      }
       try {
         await db.delete(gameResults);
       } catch (allErr) {
@@ -307,6 +321,9 @@ export async function DELETE(req: NextRequest) {
     }
 
     if (cleanUnmatched) {
+      if (!isAdmin) {
+        return NextResponse.json({ error: "Forbidden. Admin privileges required for global cleanup." }, { status: 403 });
+      }
       try {
         const allGrades = await db
           .select({ studentId: grades.studentId, assessmentId: grades.assessmentId })
@@ -328,11 +345,14 @@ export async function DELETE(req: NextRequest) {
         });
       } catch (unmatchErr) {
         console.warn("Unmatched game results cleanup error:", unmatchErr);
-        return NextResponse.json({ success: false, error: String(unmatchErr) }, { status: 500 });
+        return NextResponse.json({ success: false, error: "Cleanup failed." }, { status: 500 });
       }
     }
 
     if (cleanOrphaned) {
+      if (!isAdmin) {
+        return NextResponse.json({ error: "Forbidden. Admin privileges required for global cleanup." }, { status: 403 });
+      }
       try {
         const allStudents = await db.select({ id: students.id }).from(students);
         const validStudentIds = new Set(allStudents.map((s) => s.id));
@@ -358,12 +378,15 @@ export async function DELETE(req: NextRequest) {
 
     if (studentIdParam) {
       const studentId = Number(studentIdParam);
-      if (!studentId || isNaN(studentId) || studentId <= 0) {
+      if (!studentId || !Number.isInteger(studentId) || studentId <= 0) {
         return NextResponse.json({ error: "A valid positive studentId is required." }, { status: 400 });
       }
 
       try {
-        await db.delete(gameResults).where(eq(gameResults.studentId, studentId));
+        const whereClause = isAdmin
+          ? eq(gameResults.studentId, studentId)
+          : and(eq(gameResults.studentId, studentId), or(eq(gameResults.userId, userId), isNull(gameResults.userId)));
+        await db.delete(gameResults).where(whereClause);
       } catch (delErr) {
         console.warn("Game results delete by studentId error:", delErr);
       }
@@ -372,12 +395,15 @@ export async function DELETE(req: NextRequest) {
 
     if (idParam) {
       const id = Number(idParam);
-      if (!id || isNaN(id) || id <= 0) {
+      if (!id || !Number.isInteger(id) || id <= 0) {
         return NextResponse.json({ error: "A valid positive game result id is required." }, { status: 400 });
       }
 
       try {
-        await db.delete(gameResults).where(eq(gameResults.id, id));
+        const whereClause = isAdmin
+          ? eq(gameResults.id, id)
+          : and(eq(gameResults.id, id), or(eq(gameResults.userId, userId), isNull(gameResults.userId)));
+        await db.delete(gameResults).where(whereClause);
       } catch (delErr) {
         console.warn("Game results delete by id error:", delErr);
       }

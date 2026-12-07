@@ -5,9 +5,11 @@ import { eq, desc, asc } from "drizzle-orm";
 import { getSessionUser } from "@/lib/auth";
 import { hashPassword } from "@/lib/password";
 
-async function checkAdmin() {
-  const sessionUser = await getSessionUser();
-  if (!sessionUser || sessionUser.role !== "admin") {
+const ALLOWED_USER_ROLES = new Set(["teacher", "student", "admin"]);
+
+async function checkAdmin(req: NextRequest) {
+  const sessionUser = await getSessionUser(req);
+  if (!sessionUser || sessionUser.role !== "admin" || sessionUser.isGameClient) {
     return null;
   }
   return sessionUser;
@@ -15,7 +17,7 @@ async function checkAdmin() {
 
 export async function GET(req: NextRequest) {
   try {
-    const admin = await checkAdmin();
+    const admin = await checkAdmin(req);
     if (!admin) {
       return NextResponse.json({ success: false, error: "Unauthorized. Administrator privileges required." }, { status: 403 });
     }
@@ -70,18 +72,25 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const admin = await checkAdmin();
+    const admin = await checkAdmin(req);
     if (!admin) {
       return NextResponse.json({ success: false, error: "Unauthorized. Administrator privileges required." }, { status: 403 });
     }
 
     const { name, email, password, role, grade, approved } = await req.json();
 
-    const cleanEmail = (email || "").trim().toLowerCase();
-    const cleanName = (name || "").trim();
+    const cleanEmail = String(email || "").trim().toLowerCase();
+    const cleanName = String(name || "").trim();
+    const cleanRole = String(role || "").trim().toLowerCase();
 
-    if (!cleanName || !cleanEmail || !password || !role) {
+    if (!cleanName || !cleanEmail || !password || !cleanRole) {
       return NextResponse.json({ success: false, error: "Name, email, password, and role are required." }, { status: 400 });
+    }
+    if (!ALLOWED_USER_ROLES.has(cleanRole)) {
+      return NextResponse.json({ success: false, error: "Invalid user role." }, { status: 400 });
+    }
+    if (String(password).length < 8) {
+      return NextResponse.json({ success: false, error: "Password must be at least 8 characters long." }, { status: 400 });
     }
 
     const existing = await db.select().from(users).where(eq(users.email, cleanEmail)).limit(1);
@@ -121,7 +130,7 @@ export async function POST(req: NextRequest) {
 
 export async function PUT(req: NextRequest) {
   try {
-    const admin = await checkAdmin();
+    const admin = await checkAdmin(req);
     if (!admin) {
       return NextResponse.json({ success: false, error: "Unauthorized. Administrator privileges required." }, { status: 403 });
     }
@@ -138,7 +147,13 @@ export async function PUT(req: NextRequest) {
     const updateData: any = {};
     if (cleanName) updateData.name = cleanName;
     if (cleanEmail) updateData.email = cleanEmail;
-    if (role) updateData.role = role;
+    if (role) {
+      const cleanRole = String(role).trim().toLowerCase();
+      if (!ALLOWED_USER_ROLES.has(cleanRole)) {
+        return NextResponse.json({ success: false, error: "Invalid user role." }, { status: 400 });
+      }
+      updateData.role = cleanRole;
+    }
     if (grade !== undefined) updateData.grade = grade;
     if (approved !== undefined) updateData.approved = Boolean(approved);
     if (password && password.trim().length > 0) {
@@ -173,7 +188,7 @@ export async function PUT(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    const admin = await checkAdmin();
+    const admin = await checkAdmin(req);
     if (!admin) {
       return NextResponse.json({ success: false, error: "Unauthorized. Administrator privileges required." }, { status: 403 });
     }
@@ -213,7 +228,7 @@ export async function PATCH(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
-    const admin = await checkAdmin();
+    const admin = await checkAdmin(req);
     if (!admin) {
       return NextResponse.json({ success: false, error: "Unauthorized. Administrator privileges required." }, { status: 403 });
     }

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq, and, or, isNull, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { grades, gameResults, students, assessments, units } from "@/db/schema";
-import { getSessionUser } from "@/lib/auth";
+import { requireApiAuth } from "@/lib/auth";
 
 const DEMO_GRADES = [
   {
@@ -94,10 +94,12 @@ function getFallbackGrades(): any[] {
 }
 
 export async function GET(req: NextRequest) {
+  const { user: sessionUser, error } = await requireApiAuth(req);
+  if (error) return error;
+
   try {
-    const sessionUser = await getSessionUser(req);
-    const userId = sessionUser?.id || 1;
-    const isTeacher = sessionUser && sessionUser.role === "teacher" && !(sessionUser as any).isGameClient;
+    const userId = sessionUser.id;
+    const isTeacher = sessionUser.role === "teacher" && !sessionUser.isGameClient;
 
     const query = db
       .select({
@@ -122,13 +124,13 @@ export async function GET(req: NextRequest) {
 
     const data = isTeacher
       ? await query.where(
-          or(
-            eq(grades.userId, userId),
-            isNull(grades.userId),
-            eq(students.userId, userId),
-            isNull(students.userId)
-          )
+        or(
+          eq(grades.userId, userId),
+          isNull(grades.userId),
+          eq(students.userId, userId),
+          isNull(students.userId)
         )
+      )
       : await query;
 
     return NextResponse.json(data);
@@ -139,6 +141,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const { user: sessionUser, error } = await requireApiAuth(req, { allowedRoles: ["teacher", "admin"] });
+  if (error) return error;
+
   let body: any;
   try {
     body = await req.json();
@@ -147,7 +152,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const sessionUser = await getSessionUser(req);
+    const isPrivileged = sessionUser.role === "admin" || Boolean(sessionUser.isGameClient);
     const rawStudentId = Number(body.studentId);
     if (!rawStudentId || isNaN(rawStudentId) || rawStudentId <= 0) {
       return NextResponse.json({ error: "A valid positive studentId is required." }, { status: 400 });
@@ -191,19 +196,22 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (!isPrivileged && targetStudent[0].userId && targetStudent[0].userId !== sessionUser.id) {
+      return NextResponse.json({ error: "Forbidden. You cannot modify grades for another teacher's student." }, { status: 403 });
+    }
+
     const resolvedStudentId = targetStudent[0].id;
-    const effectiveUserId = targetStudent[0]?.userId || sessionUser?.id || 1;
+    const effectiveUserId = targetStudent[0]?.userId || sessionUser.id;
 
     const score = Number.isFinite(Number(body.score)) ? Math.max(0, Math.min(100, Number(body.score))) : 0;
-    const pointsEarned = Number.isFinite(Number(body.pointsEarned)) ? Number(body.pointsEarned) : score;
+    const pointsEarned = Number.isFinite(Number(body.pointsEarned)) ? Math.max(0, Math.min(1000, Number(body.pointsEarned))) : score;
 
     const payload = {
-      ...body,
       studentId: resolvedStudentId,
       assessmentId,
       score,
       pointsEarned,
-      feedback: String(body.feedback || ""),
+      feedback: String(body.feedback || "").slice(0, 4000),
       userId: effectiveUserId,
     };
 
@@ -280,6 +288,9 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PUT(req: NextRequest) {
+  const { user: sessionUser, error } = await requireApiAuth(req, { allowedRoles: ["teacher", "admin"] });
+  if (error) return error;
+
   let body: any;
   try {
     body = await req.json();
@@ -288,40 +299,58 @@ export async function PUT(req: NextRequest) {
   }
 
   try {
-    const sessionUser = await getSessionUser(req);
-    const userId = sessionUser?.id || 1;
-    const isAdmin = sessionUser?.role === "admin";
+    const userId = sessionUser.id;
+    const isAdmin = sessionUser.role === "admin" || Boolean(sessionUser.isGameClient);
     const id = Number(body.id);
 
-    if (!id || isNaN(id) || id <= 0) {
+    if (!id || !Number.isInteger(id) || id <= 0) {
       return NextResponse.json({ error: "A valid Grade ID is required." }, { status: 400 });
     }
 
-    const { id: _id, ...rest } = body;
+    const updates: Record<string, any> = { updatedAt: new Date() };
+    if (body.score !== undefined && Number.isFinite(Number(body.score))) {
+      updates.score = Math.max(0, Math.min(100, Number(body.score)));
+    }
+    if (body.pointsEarned !== undefined && Number.isFinite(Number(body.pointsEarned))) {
+      updates.pointsEarned = Math.max(0, Math.min(1000, Number(body.pointsEarned)));
+    }
+    if (body.feedback !== undefined) {
+      updates.feedback = String(body.feedback || "").slice(0, 4000);
+    }
+    if (body.studentId !== undefined && Number(body.studentId) > 0) {
+      updates.studentId = Number(body.studentId);
+    }
+    if (body.assessmentId !== undefined && Number(body.assessmentId) > 0) {
+      updates.assessmentId = Number(body.assessmentId);
+    }
+
     const whereClause = isAdmin
       ? eq(grades.id, id)
-      : and(eq(grades.id, id), eq(grades.userId, userId));
+      : and(eq(grades.id, id), or(eq(grades.userId, userId), isNull(grades.userId)));
 
     try {
-      const result = await db.update(grades).set(rest).where(whereClause).returning();
-      return NextResponse.json(result[0] || { id, ...rest });
+      const result = await db.update(grades).set(updates).where(whereClause).returning();
+      return NextResponse.json(result[0] || { id, ...updates });
     } catch {
       console.warn("Grades DB offline on update, updating memory fallback list");
       const list = getFallbackGrades();
       const idx = list.findIndex(g => g.id === id);
       if (idx !== -1) {
-        list[idx] = { ...list[idx], ...rest, id };
+        list[idx] = { ...list[idx], ...updates, id };
         return NextResponse.json(list[idx]);
       }
-      return NextResponse.json({ id, ...rest });
+      return NextResponse.json({ id, ...updates });
     }
-  } catch (error) {
-    console.error("Grades update error", error);
+  } catch (err) {
+    console.error("Grades update error", err);
     return NextResponse.json({ error: "Failed to update grade" }, { status: 500 });
   }
 }
 
 export async function DELETE(req: NextRequest) {
+  const { user: sessionUser, error } = await requireApiAuth(req, { allowedRoles: ["teacher", "admin"] });
+  if (error) return error;
+
   let body: any = {};
   try {
     body = await req.json();
@@ -330,9 +359,8 @@ export async function DELETE(req: NextRequest) {
   }
 
   try {
-    const sessionUser = await getSessionUser(req);
-    const userId = sessionUser?.id || 1;
-    const isAdmin = sessionUser?.role === "admin";
+    const userId = sessionUser.id;
+    const isAdmin = sessionUser.role === "admin" || Boolean(sessionUser.isGameClient);
 
     const { searchParams } = new URL(req.url);
     const idParam = searchParams.get("id") || body?.id;
@@ -340,6 +368,9 @@ export async function DELETE(req: NextRequest) {
     const cleanOrphaned = searchParams.get("cleanOrphaned") === "true" || body?.cleanOrphaned === true;
 
     if (cleanOrphaned) {
+      if (!isAdmin) {
+        return NextResponse.json({ error: "Forbidden. Admin privileges required for global cleanup." }, { status: 403 });
+      }
       try {
         const allStudents = await db.select({ id: students.id }).from(students);
         const validStudentIds = new Set(allStudents.map((s) => s.id));
@@ -363,6 +394,9 @@ export async function DELETE(req: NextRequest) {
 
     const deleteAll = searchParams.get("all") === "true" || body?.all === true || body?.deleteAll === true;
     if (deleteAll) {
+      if (!isAdmin) {
+        return NextResponse.json({ error: "Forbidden. Admin privileges required to delete all grades." }, { status: 403 });
+      }
       try {
         await db.delete(grades);
         await db.delete(gameResults);
@@ -378,11 +412,17 @@ export async function DELETE(req: NextRequest) {
     // Bulk delete grades by studentIds
     const rawStudentIds = body?.studentIds || (searchParams.get("studentIds") ? searchParams.get("studentIds")?.split(",") : null);
     if (Array.isArray(rawStudentIds) && rawStudentIds.length > 0) {
-      const studentIds = rawStudentIds.map(Number).filter((n) => !isNaN(n) && n > 0);
+      const studentIds = rawStudentIds.map(Number).filter((n) => Number.isInteger(n) && n > 0);
       if (studentIds.length > 0) {
         try {
-          await db.delete(grades).where(inArray(grades.studentId, studentIds));
-          await db.delete(gameResults).where(inArray(gameResults.studentId, studentIds));
+          const gradeScope = isAdmin
+            ? inArray(grades.studentId, studentIds)
+            : and(inArray(grades.studentId, studentIds), or(eq(grades.userId, userId), isNull(grades.userId)));
+          const resultScope = isAdmin
+            ? inArray(gameResults.studentId, studentIds)
+            : and(inArray(gameResults.studentId, studentIds), or(eq(gameResults.userId, userId), isNull(gameResults.userId)));
+          await db.delete(grades).where(gradeScope);
+          await db.delete(gameResults).where(resultScope);
         } catch (delErr) {
           console.warn("Grades bulk delete by studentIds error:", delErr);
         }
@@ -401,15 +441,21 @@ export async function DELETE(req: NextRequest) {
     // Bulk delete individual grades by grade IDs
     const rawIds = body?.ids || (searchParams.get("ids") ? searchParams.get("ids")?.split(",") : null);
     if (Array.isArray(rawIds) && rawIds.length > 0) {
-      const ids = rawIds.map(Number).filter((n) => !isNaN(n) && n > 0);
+      const ids = rawIds.map(Number).filter((n) => Number.isInteger(n) && n > 0);
       if (ids.length > 0) {
         try {
+          const gradeScope = isAdmin
+            ? inArray(grades.id, ids)
+            : and(inArray(grades.id, ids), or(eq(grades.userId, userId), isNull(grades.userId)));
           const targetGrades = await db
-            .select({ studentId: grades.studentId, assessmentId: grades.assessmentId })
+            .select({ id: grades.id, studentId: grades.studentId, assessmentId: grades.assessmentId })
             .from(grades)
-            .where(inArray(grades.id, ids));
+            .where(gradeScope);
 
-          await db.delete(grades).where(inArray(grades.id, ids));
+          const allowedIds = targetGrades.map((g) => g.id);
+          if (allowedIds.length > 0) {
+            await db.delete(grades).where(inArray(grades.id, allowedIds));
+          }
 
           for (const tg of targetGrades) {
             if (tg.studentId && tg.assessmentId) {
@@ -435,13 +481,19 @@ export async function DELETE(req: NextRequest) {
 
     if (studentIdParam) {
       const studentId = Number(studentIdParam);
-      if (!studentId || isNaN(studentId) || studentId <= 0) {
+      if (!studentId || !Number.isInteger(studentId) || studentId <= 0) {
         return NextResponse.json({ error: "A valid positive studentId is required." }, { status: 400 });
       }
 
       try {
-        await db.delete(grades).where(eq(grades.studentId, studentId));
-        await db.delete(gameResults).where(eq(gameResults.studentId, studentId));
+        const gradeScope = isAdmin
+          ? eq(grades.studentId, studentId)
+          : and(eq(grades.studentId, studentId), or(eq(grades.userId, userId), isNull(grades.userId)));
+        const resultScope = isAdmin
+          ? eq(gameResults.studentId, studentId)
+          : and(eq(gameResults.studentId, studentId), or(eq(gameResults.userId, userId), isNull(gameResults.userId)));
+        await db.delete(grades).where(gradeScope);
+        await db.delete(gameResults).where(resultScope);
       } catch (delErr) {
         console.warn("Grades delete by studentId error:", delErr);
       }
@@ -457,18 +509,21 @@ export async function DELETE(req: NextRequest) {
 
     if (idParam) {
       const id = Number(idParam);
-      if (!id || isNaN(id) || id <= 0) {
+      if (!id || !Number.isInteger(id) || id <= 0) {
         return NextResponse.json({ error: "A valid Grade ID is required." }, { status: 400 });
       }
 
       let targetGrade: any = null;
+      const gradeScope = isAdmin
+        ? eq(grades.id, id)
+        : and(eq(grades.id, id), or(eq(grades.userId, userId), isNull(grades.userId)));
       try {
-        const found = await db.select().from(grades).where(eq(grades.id, id)).limit(1);
+        const found = await db.select().from(grades).where(gradeScope).limit(1);
         if (found.length > 0) targetGrade = found[0];
-      } catch {}
+      } catch { }
 
       try {
-        await db.delete(grades).where(eq(grades.id, id));
+        await db.delete(grades).where(gradeScope);
         if (targetGrade && targetGrade.studentId && targetGrade.assessmentId) {
           await db.delete(gameResults).where(
             and(
@@ -491,8 +546,8 @@ export async function DELETE(req: NextRequest) {
       { error: "Missing parameter: provide id, studentId, or cleanOrphaned=true" },
       { status: 400 }
     );
-  } catch (error) {
-    console.error("Grades delete error", error);
+  } catch (err) {
+    console.error("Grades delete error", err);
     return NextResponse.json({ error: "Failed to delete grade" }, { status: 500 });
   }
 }
