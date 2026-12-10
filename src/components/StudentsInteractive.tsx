@@ -245,23 +245,27 @@ export default function StudentsClient({ userName, role }: { userName: string; r
     } catch { }
   }
 
+  async function fetchStudentsData() {
+    const res = await fetch("/api/students");
+    const data = await res.json();
+    if (Array.isArray(data)) {
+      const serverList: Student[] = data.map((s, idx) => ({
+        ...s,
+        studentId: normalizeStudentId(s.studentId, idx),
+      }));
+      const sorted = serverList.sort((a, b) => a.studentId.localeCompare(b.studentId));
+      setItems(sorted);
+      setStoredStudents(sorted);
+    } else {
+      const fallback = getStoredStudents() || [];
+      setItems(fallback);
+    }
+  }
+
   async function load() {
     setLoading(true);
     try {
-      const res = await fetch("/api/students");
-      const data = await res.json();
-      if (Array.isArray(data)) {
-        const serverList: Student[] = data.map((s, idx) => ({
-          ...s,
-          studentId: normalizeStudentId(s.studentId, idx),
-        }));
-        const sorted = serverList.sort((a, b) => a.studentId.localeCompare(b.studentId));
-        setItems(sorted);
-        setStoredStudents(sorted);
-      } else {
-        const fallback = getStoredStudents() || [];
-        setItems(fallback);
-      }
+      await fetchStudentsData();
     } catch {
       const fallback = getStoredStudents();
       if (fallback) setItems(fallback);
@@ -271,7 +275,24 @@ export default function StudentsClient({ userName, role }: { userName: string; r
     }
   }
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        await fetchStudentsData();
+      } catch {
+        if (active) {
+          const fallback = getStoredStudents();
+          if (fallback) setItems(fallback);
+          else setItems([]);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => { active = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function save() {
     setFormError("");

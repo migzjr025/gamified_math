@@ -105,20 +105,24 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [seedingUnits, setSeedingUnits] = useState(false);
 
+  async function fetchQuestionsAndUnits() {
+    const [questionsRes, unitsRes] = await Promise.all([
+      fetch("/api/questions"),
+      fetch("/api/units"),
+    ]);
+    const questions = questionsRes.ok ? await questionsRes.json() : [];
+    const unitsData = unitsRes.ok ? await unitsRes.json() : [];
+    setItems(Array.isArray(questions) ? questions : []);
+    setUnits(Array.isArray(unitsData) ? unitsData : []);
+    if (Array.isArray(unitsData) && unitsData.length > 0) {
+      setForm((current) => ({ ...current, unitId: unitsData[0].id }));
+    }
+  }
+
   async function load() {
     setLoading(true);
     try {
-      const [questionsRes, unitsRes] = await Promise.all([
-        fetch("/api/questions"),
-        fetch("/api/units"),
-      ]);
-      const questions = questionsRes.ok ? await questionsRes.json() : [];
-      const unitsData = unitsRes.ok ? await unitsRes.json() : [];
-      setItems(Array.isArray(questions) ? questions : []);
-      setUnits(Array.isArray(unitsData) ? unitsData : []);
-      if (Array.isArray(unitsData) && unitsData.length > 0) {
-        setForm((current) => ({ ...current, unitId: unitsData[0].id }));
-      }
+      await fetchQuestionsAndUnits();
     } catch (e) {
       console.error("Failed to load questions", e);
     } finally {
@@ -126,7 +130,19 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
     }
   }
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        await fetchQuestionsAndUnits();
+      } catch (e) {
+        console.error("Failed to load questions", e);
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => { active = false; };
+  }, []);
 
   async function handleSeedDefaults() {
     setSeedingUnits(true);
@@ -346,20 +362,19 @@ export default function QuestionsInteractive({ userName, role }: { userName: str
   }, [items]);
 
   // Filtered list
-  const filtered = useMemo(() => {
-    return items.filter((item) => {
-      const slot = parseQuarterSlot(item.quarter);
-      const matchesTerm = activeTermTab === "All" || slot.term === activeTermTab;
-      const matchesSummative =
-        activeTermTab === "Remedial" ||
-        activeSummativeFilter === "All" ||
-        slot.summative === activeSummativeFilter;
-      const matchesGrade = selectedGradeFilter === "All" || item.gradeLevel === selectedGradeFilter;
-      const searchTarget = `${item.prompt} ${item.unitTitle ?? ""} ${item.gradeLevel} ${item.optionA} ${item.optionB} ${item.optionC} ${item.optionD}`.toLowerCase();
-      const matchesQuery = !q.trim() || searchTarget.includes(q.toLowerCase());
-      return matchesTerm && matchesSummative && matchesGrade && matchesQuery;
-    });
-  }, [items, activeTermTab, activeSummativeFilter, selectedGradeFilter, q]);
+  const queryLower = q.trim().toLowerCase();
+  const filtered = items.filter((item) => {
+    const slot = parseQuarterSlot(item.quarter);
+    const matchesTerm = activeTermTab === "All" || slot.term === activeTermTab;
+    const matchesSummative =
+      activeTermTab === "Remedial" ||
+      activeSummativeFilter === "All" ||
+      slot.summative === activeSummativeFilter;
+    const matchesGrade = selectedGradeFilter === "All" || item.gradeLevel === selectedGradeFilter;
+    const searchTarget = `${item.prompt} ${item.unitTitle ?? ""} ${item.gradeLevel} ${item.optionA} ${item.optionB} ${item.optionC} ${item.optionD}`.toLowerCase();
+    const matchesQuery = !queryLower || searchTarget.includes(queryLower);
+    return matchesTerm && matchesSummative && matchesGrade && matchesQuery;
+  });
 
   // Real-time capacity check for the modal form's selected slot (Limit: 10)
   const currentFormSlotLabel = form.selectedTerm === "Remedial" ? "Remedial" : `${form.selectedTerm} - ${form.selectedSummative}`;

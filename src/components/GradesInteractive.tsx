@@ -69,44 +69,48 @@ export default function GradesClient({ userName, role }: { userName: string; rol
     feedback: "",
   });
 
+  async function fetchGradesData() {
+    const [resG, resS, resA] = await Promise.all([
+      fetch("/api/grades"),
+      fetch("/api/students"),
+      fetch("/api/assessments"),
+    ]);
+
+    const dataG = resG.ok ? await resG.json() : [];
+    const dataS = resS.ok ? await resS.json() : [];
+    const dataA = resA.ok ? await resA.json() : [];
+
+    const parsedStudents: StudentMeta[] = Array.isArray(dataS)
+      ? dataS.map((s: any) => ({
+        id: s.id,
+        studentId: normalizeStudentNumber(s.studentId, s.id),
+        fullName: s.fullName,
+        gradeLevel: s.gradeLevel,
+        section: s.section,
+        gender: s.gender,
+        avatarColor: s.avatarColor,
+      }))
+      : [];
+    const parsedAssessments = Array.isArray(dataA) ? dataA.map((a: any) => ({ id: a.id, title: a.title })) : [];
+
+    setItems(Array.isArray(dataG) ? dataG : []);
+    setStudents(parsedStudents);
+    setAssessments(parsedAssessments);
+
+    if (parsedStudents.length > 0 && parsedAssessments.length > 0) {
+      setForm((prev) => ({
+        ...prev,
+        studentId: parsedStudents[0].id,
+        assessmentId: parsedAssessments[0].id,
+      }));
+    }
+  }
+
   async function load() {
     setLoading(true);
     setFetchError("");
     try {
-      const [resG, resS, resA] = await Promise.all([
-        fetch("/api/grades"),
-        fetch("/api/students"),
-        fetch("/api/assessments"),
-      ]);
-
-      const dataG = resG.ok ? await resG.json() : [];
-      const dataS = resS.ok ? await resS.json() : [];
-      const dataA = resA.ok ? await resA.json() : [];
-
-      const parsedStudents: StudentMeta[] = Array.isArray(dataS)
-        ? dataS.map((s: any) => ({
-          id: s.id,
-          studentId: normalizeStudentNumber(s.studentId, s.id),
-          fullName: s.fullName,
-          gradeLevel: s.gradeLevel,
-          section: s.section,
-          gender: s.gender,
-          avatarColor: s.avatarColor,
-        }))
-        : [];
-      const parsedAssessments = Array.isArray(dataA) ? dataA.map((a: any) => ({ id: a.id, title: a.title })) : [];
-
-      setItems(Array.isArray(dataG) ? dataG : []);
-      setStudents(parsedStudents);
-      setAssessments(parsedAssessments);
-
-      if (parsedStudents.length > 0 && parsedAssessments.length > 0) {
-        setForm((prev) => ({
-          ...prev,
-          studentId: parsedStudents[0].id,
-          assessmentId: parsedAssessments[0].id,
-        }));
-      }
+      await fetchGradesData();
     } catch (err: any) {
       console.error("Grades load failed:", err);
       setFetchError("Unable to load grades. Please check your connection and retry.");
@@ -116,7 +120,18 @@ export default function GradesClient({ userName, role }: { userName: string; rol
   }
 
   useEffect(() => {
-    load();
+    let active = true;
+    (async () => {
+      try {
+        await fetchGradesData();
+      } catch (err) {
+        console.error("Grades load failed:", err);
+        if (active) setFetchError("Unable to load grades. Please check your connection and retry.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => { active = false; };
   }, []);
 
   // Group grades strictly for students who have evaluated activities (No 0-grade rows)

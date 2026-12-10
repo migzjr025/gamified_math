@@ -1,8 +1,9 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
-import { Plus, Trash2, Pencil, Search, BookOpen, Sparkles, Layers, Filter, AlertCircle, AlertTriangle } from "lucide-react";
+import { Plus, Trash2, Pencil, Search, BookOpen, Sparkles, Layers, Filter, AlertCircle } from "lucide-react";
 import SidebarNav from "@/components/SidebarNav";
+import ConfirmDialog from "@/components/ui/ConfirmDialog";
 
 interface Unit {
   id: number;
@@ -50,14 +51,18 @@ export default function UnitsClient({ userName, role }: { userName: string; role
   const [deleteTarget, setDeleteTarget] = useState<Unit | null>(null);
   const [seeding, setSeeding] = useState(false);
 
+  async function fetchUnits() {
+    const res = await fetch("/api/units");
+    if (res.ok) {
+      const data = await res.json();
+      setItems(Array.isArray(data) ? data : []);
+    }
+  }
+
   async function load() {
     setLoading(true);
     try {
-      const res = await fetch("/api/units");
-      if (res.ok) {
-        const data = await res.json();
-        setItems(Array.isArray(data) ? data : []);
-      }
+      await fetchUnits();
     } catch (e) {
       console.error("Failed to load units", e);
     } finally {
@@ -66,7 +71,17 @@ export default function UnitsClient({ userName, role }: { userName: string; role
   }
 
   useEffect(() => {
-    load();
+    let active = true;
+    (async () => {
+      try {
+        await fetchUnits();
+      } catch (e) {
+        console.error("Failed to load units", e);
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => { active = false; };
   }, []);
 
   function handleOpenAdd() {
@@ -539,8 +554,18 @@ export default function UnitsClient({ userName, role }: { userName: string; role
             <div
               className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
               onClick={() => { setOpen(false); setEdit(null); setSaveError(null); }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setOpen(false);
+                  setEdit(null);
+                  setSaveError(null);
+                }
+              }}
             >
               <div
+                role="dialog"
+                aria-modal="true"
+                aria-label={edit ? "Edit Unit" : "New Curriculum Unit"}
                 className="bg-gradient-to-b from-slate-900 via-indigo-950 to-slate-900 border border-white/15 rounded-3xl p-6 md:p-8 w-full max-w-lg shadow-2xl max-h-[90vh] overflow-y-auto"
                 onClick={(e) => e.stopPropagation()}
               >
@@ -693,43 +718,24 @@ export default function UnitsClient({ userName, role }: { userName: string; role
           )}
 
           {/* DELETE CONFIRMATION MODAL */}
-          {deleteTarget && (
-            <div
-              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
-              onClick={() => setDeleteTarget(null)}
-            >
-              <div
-                className="bg-slate-900 border border-rose-500/30 rounded-3xl p-6 w-full max-w-md shadow-2xl"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400 mb-4">
-                  <AlertTriangle size={24} />
-                </div>
-                <h3 className="text-xl font-black text-white mb-2">Delete Curriculum Unit?</h3>
-                <p className="text-slate-300 text-sm mb-4 leading-relaxed">
-                  Are you sure you want to delete <strong className="text-white">{deleteTarget.code}</strong> &mdash; <span className="text-violet-200">{deleteTarget.title}</span>? This will also remove any questions linked to this unit.
-                </p>
-                <div className="flex gap-3">
-                  <button
-                    onClick={() => setDeleteTarget(null)}
-                    className="flex-1 py-2.5 rounded-xl border border-white/10 text-sm font-semibold text-slate-300 hover:bg-white/5 transition cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={() => {
-                      const id = deleteTarget.id;
-                      setDeleteTarget(null);
-                      remove(id);
-                    }}
-                    className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm shadow-lg transition cursor-pointer"
-                  >
-                    Delete Unit
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
+          <ConfirmDialog
+            open={Boolean(deleteTarget)}
+            title="Delete Curriculum Unit?"
+            description={
+              <>
+                Are you sure you want to delete <strong className="text-white">{deleteTarget?.code}</strong> &mdash;{" "}
+                <span className="text-violet-200">{deleteTarget?.title}</span>? This will also remove any questions linked to this unit.
+              </>
+            }
+            confirmLabel="Delete Unit"
+            onClose={() => setDeleteTarget(null)}
+            onConfirm={() => {
+              if (!deleteTarget) return;
+              const id = deleteTarget.id;
+              setDeleteTarget(null);
+              remove(id);
+            }}
+          />
 
         </div>
       </main>
